@@ -8,6 +8,8 @@ import { fmtTime, fmtUsd } from "@/lib/format";
 import { deleteConnectionAction, refreshAccountAction, renameConnectionAction } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ProviderPill, Status } from "@/components/Badges";
+import { tokenForConnection } from "@/lib/azureAuth";
+import { listSubscriptions, getQuotaTier, tierLabel } from "@/lib/azureManage";
 import ImportKeys from "./ImportKeys";
 import ProxyForm from "./ProxyForm";
 import QuickCreate from "./QuickCreate";
@@ -22,6 +24,12 @@ export default async function AccountPage({ params }: { params: Promise<{ id: st
   const keys = keysRepo.list().filter((k) => k.connection_id === id);
   const costs = keyCosts();
   const c = (kid: number) => costs.get(kid) || emptyCost();
+  let tier: string | null = null;
+  try {
+    const token = await tokenForConnection(id);
+    const subs = await listSubscriptions(token);
+    if (subs[0]) tier = tierLabel((await getQuotaTier(token, subs[0].subscriptionId)).tier);
+  } catch { /* không lấy được tier thì thôi */ }
 
   return (
     <>
@@ -30,7 +38,7 @@ export default async function AccountPage({ params }: { params: Promise<{ id: st
         <div>
           <h1>{a.name}</h1>
           <p className="sub">
-            {a.auth_type === "user" ? a.account_email : "Service principal"} · <Status status={a.status} /> · cập nhật {fmtTime(a.last_checked_at)}
+            {a.auth_type === "user" ? a.account_email : "Service principal"} · <Status status={a.status} />{tier && <> · <strong>{tier}</strong> (theo Azure)</>} · cập nhật {fmtTime(a.last_checked_at)}
           </p>
         </div>
         <div className="row">

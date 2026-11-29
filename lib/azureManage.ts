@@ -117,6 +117,27 @@ export async function listAvailableModels(token: string, subscriptionId: string,
   return out.sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name) || b.version.localeCompare(a.version));
 }
 
+/** Tier quota của subscription, đọc thẳng từ Azure (Foundry quota tiers). VD "Tier-1", "Free-Tier". */
+export async function getQuotaTier(token: string, subscriptionId: string): Promise<{ tier: string | null; nextTier?: string }> {
+  try {
+    const r = await arm<{ properties?: { currentTierName?: string; tierUpgradeEligibilityInfo?: { nextTierName?: string } } }>(
+      token,
+      `/subscriptions/${subscriptionId}/providers/Microsoft.CognitiveServices/quotaTiers/default?api-version=2025-10-01-preview`,
+    );
+    return { tier: r.properties?.currentTierName ?? null, nextTier: r.properties?.tierUpgradeEligibilityInfo?.nextTierName };
+  } catch {
+    return { tier: null };
+  }
+}
+
+/** Đổi "Tier-1" / "Free-Tier" sang chữ hiển thị gọn. */
+export function tierLabel(name: string | null | undefined): string | null {
+  if (!name) return null;
+  if (/free/i.test(name)) return "Tier 0 (Free)";
+  const m = name.match(/(\d+)/);
+  return m ? `Tier ${m[1]}` : name;
+}
+
 /** Bộ model dựng sẵn cho từng region. Mỗi mục: nhãn hiển thị + token để khớp với model Azure thật. */
 export type Preset = { label: string; deploymentName: string; version: string; codename: string };
 export const PRESETS: Record<string, Preset[]> = {

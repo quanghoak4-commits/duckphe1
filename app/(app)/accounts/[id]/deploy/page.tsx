@@ -4,7 +4,7 @@ import { requireOwner, scopeOf } from "@/lib/owner";
 import { connectionsRepo } from "@/lib/repo";
 import { tokenForConnection } from "@/lib/azureAuth";
 import { listCognitiveAccounts, listArmDeployments, type ArmAccount, type DetectedDeployment } from "@/lib/azure";
-import { listAvailableModels, type AvailableModel, PRESETS } from "@/lib/azureManage";
+import { listAvailableModels, type AvailableModel, PRESETS, getQuotaTier, tierLabel } from "@/lib/azureManage";
 import DeployForm from "./DeployForm";
 import PresetDeploy from "./PresetDeploy";
 import Deployments from "./Deployments";
@@ -20,6 +20,7 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
   let models: AvailableModel[] = [];
   let deps: DetectedDeployment[] = [];
   let selected: ArmAccount | undefined;
+  let tier: string | null = null;
   try {
     const token = await tokenForConnection(id);
     resources = (await listCognitiveAccounts(token)).filter((a) => a.kind === "AIServices" || a.kind === "OpenAI");
@@ -27,6 +28,7 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
     if (selected) {
       models = await listAvailableModels(token, selected.subscriptionId, selected.location);
       deps = await listArmDeployments(token, selected.id);
+      tier = tierLabel((await getQuotaTier(token, selected.subscriptionId)).tier);
     }
   } catch (e) {
     error = (e as Error).message;
@@ -37,6 +39,7 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
       <p style={{ margin: "0 0 16px" }}><Link href={`/accounts/${id}`} className="muted">← {conn.name}</Link></p>
       <div className="page-head"><div><h1>Triển khai model</h1><p className="sub">Chọn resource, bấm triển khai sẵn cả bộ model của region. Key sẽ được tự thêm.</p></div></div>
       {sp.created && selected && <div className="alert ok">Đã tạo resource {selected.name}. Giờ chọn model để triển khai.</div>}
+      {selected && tier && <div className="card" style={{ marginBottom: 12 }}>Tier tài khoản (theo Azure): <strong>{tier}</strong> · Tier 1 = 250.000 TPM/model cho GPT 5.6–6.2 (GlobalStandard).</div>}
       {error && <div className="alert error">{error}</div>}
 
       <h2 style={{ marginTop: 0 }}>1. Resource</h2>
