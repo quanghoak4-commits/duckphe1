@@ -160,12 +160,22 @@ export async function deployPreset(token: string, accountId: string, location: s
       continue;
     }
     const sku = m.skus.find((s) => /GlobalStandard/i.test(s.name)) || m.skus.find((s) => /Standard/i.test(s.name)) || m.skus[0];
-    try {
-      await deployModel(token, accountId, { deploymentName: p.deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, capacity: sku.defaultCapacity });
-      deployed.push(`${p.label} → ${m.name} ${m.version}`);
-    } catch (e) {
-      skipped.push({ label: p.label, reason: (e as Error).message.slice(0, 140) });
+    // TPM luôn kéo tối đa; nếu quota không đủ thì hạ dần cho tới khi deploy được.
+    const caps = [...new Set([sku.maxCapacity, Math.floor(sku.maxCapacity / 2), sku.defaultCapacity, 1].filter((c) => c >= 1))].sort((a, b) => b - a);
+    let ok = false;
+    let lastErr = "";
+    for (const cap of caps) {
+      try {
+        await deployModel(token, accountId, { deploymentName: p.deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, capacity: cap });
+        deployed.push(`${p.label} → ${m.name} ${m.version} (TPM ${cap})`);
+        ok = true;
+        break;
+      } catch (e) {
+        lastErr = (e as Error).message;
+        if (!/quota|capacity|InsufficientQuota|exceed/i.test(lastErr)) break; // lỗi khác thì không hạ nữa
+      }
     }
+    if (!ok) skipped.push({ label: p.label, reason: lastErr.slice(0, 140) });
   }
   return { deployed, skipped };
 }
