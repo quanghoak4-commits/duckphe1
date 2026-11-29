@@ -9,6 +9,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { ProviderPill, Status } from "@/components/Badges";
 import RevealKey from "./RevealKey";
 import KeyActions from "./KeyActions";
+import KeyModels from "./KeyModels";
 
 export default async function KeyPage({ params }: { params: Promise<{ id: string }> }) {
   const id = Number((await params).id);
@@ -41,9 +42,13 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
       {deps.length > 0 && (
         <>
           <h2>Model đang triển khai</h2>
-          <div className="row" style={{ gap: 8 }}>
-            {deps.map((d) => <span key={d.id} className={`pill ${k.provider}`} style={{ fontSize: 13, padding: "3px 10px" }}>{d.name}</span>)}
-          </div>
+          {k.connection_id && k.resource_id ? (
+            <KeyModels connectionId={k.connection_id} accountId={k.resource_id} deps={deps.map((d) => ({ name: d.name, model: d.model, tpm: d.tpm }))} />
+          ) : (
+            <div className="row" style={{ gap: 8 }}>
+              {deps.map((d) => <span key={d.id} className={`pill ${k.provider}`} style={{ fontSize: 13, padding: "3px 10px" }}>{d.name}{d.tpm != null ? ` · ${d.tpm.toLocaleString()} TPM` : ""}</span>)}
+            </div>
+          )}
         </>
       )}
 
