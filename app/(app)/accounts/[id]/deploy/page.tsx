@@ -1,6 +1,7 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireOwner, scopeOf } from "@/lib/owner";
+import { requireOwner } from "@/lib/owner";
 import { connectionsRepo } from "@/lib/repo";
 import { tokenForConnection } from "@/lib/azureAuth";
 import { listCognitiveAccounts, listArmDeployments, type ArmAccount, type DetectedDeployment } from "@/lib/azure";
@@ -17,6 +18,20 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
   const sp = await searchParams;
   const conn = connectionsRepo.list().find((c) => c.id === id);
   if (!conn) notFound();
+
+  return (
+    <>
+      <p style={{ margin: "0 0 16px" }}><Link href={`/accounts/${id}`} className="muted">← {conn.name}</Link></p>
+      <div className="page-head"><div><h1>Triển khai model</h1><p className="sub">Chọn resource, bấm triển khai sẵn cả bộ model của region. Key sẽ được tự thêm.</p></div></div>
+      {/* Phần dưới gọi Azure nên để Suspense: trang chuyển ngay, dữ liệu tải sau. */}
+      <Suspense key={sp.r || "none"} fallback={<div className="card muted">Đang tải resource từ Azure…</div>}>
+        <DeployBody id={id} r={sp.r} created={sp.created} />
+      </Suspense>
+    </>
+  );
+}
+
+async function DeployBody({ id, r, created }: { id: number; r?: string; created?: string }) {
   let error: string | null = null;
   let resources: ArmAccount[] = [];
   let models: AvailableModel[] = [];
@@ -27,7 +42,7 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
   try {
     const token = await tokenForConnection(id);
     resources = (await listCognitiveAccounts(token)).filter((a) => a.kind === "AIServices" || a.kind === "OpenAI");
-    selected = resources.find((a) => a.id.toLowerCase() === sp.r?.toLowerCase());
+    selected = resources.find((a) => a.id.toLowerCase() === r?.toLowerCase());
     if (selected) {
       models = await listAvailableModels(token, selected.subscriptionId, selected.location);
       deps = await listArmDeployments(token, selected.id);
@@ -41,9 +56,7 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
 
   return (
     <>
-      <p style={{ margin: "0 0 16px" }}><Link href={`/accounts/${id}`} className="muted">← {conn.name}</Link></p>
-      <div className="page-head"><div><h1>Triển khai model</h1><p className="sub">Chọn resource, bấm triển khai sẵn cả bộ model của region. Key sẽ được tự thêm.</p></div></div>
-      {sp.created && selected && <div className="alert ok">Đã tạo resource {selected.name}. Giờ chọn model để triển khai.</div>}
+      {created && selected && <div className="alert ok">Đã tạo resource {selected.name}. Giờ chọn model để triển khai.</div>}
       {selected && tier && (
         <div className="card" style={{ marginBottom: 12 }}>
           Tier tài khoản (theo Azure): <strong>{tier}</strong>. Mỗi model có mức TPM tối đa riêng theo tier — lúc triển khai hệ thống tự kéo đúng quota thật của từng model.
