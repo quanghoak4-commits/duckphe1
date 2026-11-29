@@ -243,6 +243,7 @@ export type ArmAccount = {
   subscriptionId: string;
   endpoints: string[];
   customSubDomainName?: string;
+  createdAt?: string;
 };
 
 export async function listSubscriptions(token: string) {
@@ -259,6 +260,7 @@ export async function listCognitiveAccounts(token: string): Promise<ArmAccount[]
       name: string;
       kind: string;
       location: string;
+      systemData?: { createdAt?: string };
       properties?: { endpoint?: string; endpoints?: Record<string, string>; customSubDomainName?: string };
     };
     let raws: Raw[] = [];
@@ -277,6 +279,7 @@ export async function listCognitiveAccounts(token: string): Promise<ArmAccount[]
         subscriptionId: s.subscriptionId,
         endpoints,
         customSubDomainName: r.properties?.customSubDomainName,
+        createdAt: r.systemData?.createdAt,
       });
     }
   }

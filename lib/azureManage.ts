@@ -201,6 +201,7 @@ function matchModel(models: AvailableModel[], p: Preset): AvailableModel | undef
 export async function shrinkOldDeployments(
   token: string,
   targets: { model: string; sku: string }[],
+  except?: { accountId: string; name: string },
 ): Promise<string[]> {
   const { listCognitiveAccounts, listArmDeployments } = await import("./azure");
   const wantModels = new Set(targets.map((t) => t.model.toLowerCase()));
@@ -212,6 +213,7 @@ export async function shrinkOldDeployments(
     try { deps = await listArmDeployments(token, acc.id); } catch { continue; }
     for (const d of deps) {
       if (!d.model || !wantModels.has(d.model.toLowerCase())) continue;
+      if (except && acc.id.toLowerCase() === except.accountId.toLowerCase() && d.name === except.name) continue; // không đụng model đang kéo
       const cap = d.tpm != null ? Math.round(d.tpm / 1000) : 0;
       if (cap <= 1) continue; // đã ở mức thấp nhất
       try {
@@ -337,19 +339,50 @@ export async function deployMaxTpm(
   return { ok: false, error: lastErr };
 }
 
-/** Kéo 1 deployment đã có lên TPM tối đa. Tìm maxCapacity + format từ catalog region. */
-export async function bumpDeploymentToMax(token: string, accountId: string, deploymentName: string): Promise<{ ok: boolean; capacity?: number; error?: string }> {
+/**
+ * Kéo 1 deployment đã có lên TPM tối đa.
+ * consolidate = true: trước khi kéo, hạ mọi deployment CÙNG LOẠI model ở mọi resource/region khác về 1k để dồn quota.
+ */
+export async function bumpDeploymentToMax(token: string, accountId: string, deploymentName: string, consolidate = false): Promise<{ ok: boolean; capacity?: number; error?: string; shrunk?: string[] }> {
   const { listArmDeployments } = await import("./azure");
   const dep = (await listArmDeployments(token, accountId)).find((d) => d.name === deploymentName);
   if (!dep || !dep.model) return { ok: false, error: "Không tìm thấy deployment." };
   const sub = accountId.split("/")[2];
-  const models = await listAvailableModels(token, sub, await regionOfAccount(token, accountId));
+  const location = await regionOfAccount(token, accountId);
+  const models = await listAvailableModels(token, sub, location);
   const m = models.find((x) => x.name === dep.model && (!dep.modelVersion || x.version === dep.modelVersion)) || models.find((x) => x.name === dep.model);
   if (!m) return { ok: false, error: `Catalog không còn model ${dep.model}.` };
   const sku = m.skus.find((s) => s.name === dep.sku) || m.skus.find((s) => /GlobalStandard/i.test(s.name)) || m.skus[0];
-  const location = await regionOfAccount(token, accountId);
+  // Dồn quota: hạ mọi deployment cùng model (trừ chính nó) về 1k.
+  let shrunk: string[] = [];
+  if (consolidate) shrunk = await shrinkOldDeployments(token, [{ model: m.name, sku: sku.name }], { accountId, name: deploymentName });
   const currentCapacity = dep.tpm != null ? Math.round(dep.tpm / 1000) : 0;
-  return deployMaxTpm(token, accountId, { deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, maxCapacity: sku.maxCapacity, defaultCapacity: sku.defaultCapacity, location, currentCapacity });
+  const r = await deployMaxTpm(token, accountId, { deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, maxCapacity: sku.maxCapacity, defaultCapacity: sku.defaultCapacity, location, currentCapacity });
+  return { ...r, shrunk };
+}
+
+/** Tên resource do app tự tạo: ai-eus2-xxxx hoặc ai-swc-xxxx. */
+const APP_RESOURCE_RE = /^ai-(eus2|swc)-[a-z0-9]+$/i;
+/**
+ * Tự xoá trên Azure các resource TRỐNG (0 model) do app tạo, sau khi quá hạn chờ (mặc định 30 phút kể từ lúc tạo).
+ * Resource có model, hoặc resource tạo tay ngoài app, đều được giữ nguyên.
+ */
+export async function cleanupEmptyResources(token: string, graceMinutes = 30): Promise<string[]> {
+  const { listCognitiveAccounts, listArmDeployments } = await import("./azure");
+  const deleted: string[] = [];
+  let accounts: Awaited<ReturnType<typeof listCognitiveAccounts>> = [];
+  try { accounts = await listCognitiveAccounts(token); } catch { return deleted; }
+  const cutoff = Date.now() - graceMinutes * 60_000;
+  for (const acc of accounts) {
+    if (acc.kind !== "AIServices" && acc.kind !== "OpenAI") continue;
+    if (!APP_RESOURCE_RE.test(acc.name)) continue; // chỉ đụng resource do app tạo
+    if (!acc.createdAt || Date.parse(acc.createdAt) > cutoff) continue; // chưa quá hạn chờ, để user kịp deploy
+    let deps: Awaited<ReturnType<typeof listArmDeployments>> = [];
+    try { deps = await listArmDeployments(token, acc.id); } catch { continue; }
+    if (deps.length) continue; // có model thì giữ
+    try { await deleteResource(token, acc.id); deleted.push(acc.name); } catch { /* xoá không được thì thử lần sau */ }
+  }
+  return deleted;
 }
 
 async function regionOfAccount(token: string, accountId: string): Promise<string> {

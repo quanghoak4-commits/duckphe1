@@ -165,6 +165,17 @@ export async function refreshKeys(keyIds?: number[]) {
   );
   await refreshCosts(conns, keyIds);
 
+  // Dọn resource trống (0 model) do app tạo, quá 30 phút kể từ lúc tạo — chỉ khi làm mới toàn bộ.
+  if (!keyIds) {
+    const { cleanupEmptyResources } = await import("./azureManage");
+    for (const conn of conns) {
+      try {
+        const removed = await cleanupEmptyResources(conn.token, 30);
+        if (removed.length) console.log(`[cleanup] Đã xoá resource trống: ${removed.join(", ")}`);
+      } catch (e) { console.warn("[cleanup]", (e as Error).message); }
+    }
+  }
+
   // Cảnh báo qua Telegram khi key chuyển sang lỗi hoặc hồi phục.
   const changes = keysRepo
     .list()

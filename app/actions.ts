@@ -493,13 +493,15 @@ export async function bumpTpmAction(connectionId: number, accountId: string, dep
   const user = await requireOwner("connections", connectionId);
   try {
     const token = await tokenForConnection(connectionId);
-    const r = await bumpDeploymentToMax(token, accountId, deploymentName);
+    const r = await bumpDeploymentToMax(token, accountId, deploymentName, true);
     if (!r.ok) return { error: r.error };
     const ids = keysRepo.list().filter((k) => k.resource_id?.toLowerCase() === accountId.toLowerCase()).map((k) => k.id);
     await refreshKeys(ids);
     audit(user.id, "azure.bump_tpm", `${deploymentName} -> ${r.capacity}`);
     revalidatePath(`/accounts/${connectionId}/deploy`);
-    return { ok: `Đã kéo ${deploymentName} lên ${(r.capacity || 0) * 1000} TPM.` };
+    revalidatePath(`/keys`);
+    const shrinkMsg = r.shrunk && r.shrunk.length ? ` Đã hạ ${r.shrunk.length} model cùng loại ở resource khác về 1k để dồn quota.` : "";
+    return { ok: `Đã kéo ${deploymentName} lên ${(r.capacity || 0) * 1000} TPM.${shrinkMsg}` };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -515,7 +517,7 @@ export async function bumpAllTpmAction(connectionId: number, accountId: string):
     const oks: string[] = [];
     const fails: string[] = [];
     for (const d of deps) {
-      const r = await bumpDeploymentToMax(token, accountId, d.name);
+      const r = await bumpDeploymentToMax(token, accountId, d.name, true);
       if (r.ok) { done++; oks.push(`${d.name} → ${((r.capacity || 0) * 1000).toLocaleString()} TPM`); }
       else fails.push(`${d.name}: ${(r.error || "").slice(0, 80)}`);
     }

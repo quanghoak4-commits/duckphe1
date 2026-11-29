@@ -35,6 +35,9 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
         </div>
         <div className="row" style={{ gap: 8 }}>
           <form action={refreshKeyAction.bind(null, id)}><SubmitButton className="" pendingText="Đang kiểm tra...">Kiểm tra lại</SubmitButton></form>
+          {isAdmin && k.connection_id && k.resource_id && (
+            <Link className="btn primary" href={`/accounts/${k.connection_id}/deploy?r=${encodeURIComponent(k.resource_id)}`}>Tạo thêm model</Link>
+          )}
           {isAdmin && (
             <>
               <RemoveFromWebBtn id={id} name={k.resource_name} />
