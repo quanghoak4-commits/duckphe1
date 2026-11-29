@@ -8,6 +8,7 @@ import { deleteKeyAction, refreshKeyAction, updateKeyAction } from "@/app/action
 import { SubmitButton } from "@/components/SubmitButton";
 import { ProviderPill, Status } from "@/components/Badges";
 import RevealKey from "./RevealKey";
+import KeyActions from "./KeyActions";
 
 export default async function KeyPage({ params }: { params: Promise<{ id: string }> }) {
   const id = Number((await params).id);
@@ -59,7 +60,8 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
       {isAdmin && (
         <>
           <h2>Quản lý</h2>
-          <details className="card">
+          <KeyActions id={id} connectionId={k.connection_id} resourceId={k.resource_id} resourceName={k.resource_name} />
+          <details className="card" style={{ marginTop: 12 }}>
             <summary>Sửa key</summary>
             <form action={updateKeyAction.bind(null, id)}>
               <div className="field"><label>Loại mô hình</label>
