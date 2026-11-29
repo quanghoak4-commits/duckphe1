@@ -9,6 +9,7 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { ProviderPill, Status } from "@/components/Badges";
 import RevealKey from "./RevealKey";
 import DeleteResourceBtn from "./DeleteResourceBtn";
+import RemoveFromWebBtn from "./RemoveFromWebBtn";
 import KeyModels from "./KeyModels";
 
 export default async function KeyPage({ params }: { params: Promise<{ id: string }> }) {
@@ -34,7 +35,11 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
         </div>
         <div className="row" style={{ gap: 8 }}>
           <form action={refreshKeyAction.bind(null, id)}><SubmitButton className="" pendingText="Đang kiểm tra...">Kiểm tra lại</SubmitButton></form>
-          {isAdmin && k.connection_id && k.resource_id && <DeleteResourceBtn connectionId={k.connection_id} accountId={k.resource_id} name={k.resource_name} />}
+          {isAdmin && k.connection_id && k.resource_id && (
+            deps.length > 0
+              ? <DeleteResourceBtn connectionId={k.connection_id} accountId={k.resource_id} name={k.resource_name} />
+              : <RemoveFromWebBtn id={id} name={k.resource_name} />
+          )}
         </div>
       </div>
       {k.last_error && <div className="alert error">{k.last_error}</div>}

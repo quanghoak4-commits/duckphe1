@@ -45,7 +45,7 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
       {sp.created && selected && <div className="alert ok">Đã tạo resource {selected.name}. Giờ chọn model để triển khai.</div>}
       {selected && tier && (
         <div className="card" style={{ marginBottom: 12 }}>
-          Tier tài khoản (theo Azure): <strong>{tier}</strong> · Tier 1 = 250.000 TPM/model cho GPT 5.6–6.2 (GlobalStandard).
+          Tier tài khoản (theo Azure): <strong>{tier}</strong>. Mỗi model có mức TPM tối đa riêng theo tier — lúc triển khai hệ thống tự kéo đúng quota thật của từng model.
           {nextTier && <div className="small" style={{ color: "var(--ok)", marginTop: 4 }}>Azure có thể nâng lên <strong>{nextTier}</strong>. Hệ thống không tự kéo — bấm "Kéo max TPM" để áp dụng quota mới.</div>}
         </div>
       )}
