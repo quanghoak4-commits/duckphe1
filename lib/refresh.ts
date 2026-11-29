@@ -25,8 +25,8 @@ async function loadConnections(): Promise<ConnCtx[]> {
       const token = await tokenForConnection(c.id);
       const accounts = await listCognitiveAccounts(token);
       connectionsRepo.setStatus(c.id, "ok", accounts.length ? null : "Đăng nhập được nhưng không thấy resource nào (kiểm tra quyền Reader).");
-      // Tier tài khoản: đọc từ Azure mỗi ngày 1 lần.
-      const stale = !c.tier_checked_at || Date.now() - Date.parse(c.tier_checked_at + "Z") > 20 * 3600_000;
+      // Tier tài khoản: đọc lại từ Azure mỗi 24 giờ 1 lần (Azure nâng tier thì tự cập nhật).
+      const stale = !c.tier_checked_at || Date.now() - Date.parse(c.tier_checked_at + "Z") > 24 * 3600_000;
       if (stale && accounts[0]) {
         const { getQuotaTier, tierShort } = await import("./azureManage");
         const qt = await getQuotaTier(token, accounts[0].subscriptionId);
