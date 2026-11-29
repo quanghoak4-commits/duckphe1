@@ -67,6 +67,17 @@ async function refreshOne(keyId: number, conns: ConnCtx[]) {
     try {
       // Cùng 1 resource có thể có cả GPT lẫn Claude: chỉ giữ deployment đúng loại của key.
       deployments = (await listArmDeployments(match.conn.token, match.acc.id)).filter((d) => isClaudeModel(d.model) === isClaude);
+      // Lưu sẵn mức TPM tối đa thật (quota region) cho từng model để trang không phải gọi Azure lúc tải.
+      try {
+        const { getQuotaUsages } = await import("./azureManage");
+        const usages = await getQuotaUsages(match.conn.token, match.acc.subscriptionId, match.acc.location);
+        for (const d of deployments) {
+          const skuL = (d.sku || "globalstandard").toLowerCase().replace(/\s/g, "");
+          const mdl = (d.model || "").toLowerCase();
+          const q = usages.find((u) => u.name.includes(skuL) && mdl && u.name.includes(mdl));
+          if (q && q.limit) d.maxTpm = q.limit * 1000;
+        }
+      } catch { /* không đọc được quota thì bỏ qua */ }
     } catch (e) {
       notes.push(`Không đọc được deployment qua ARM: ${(e as Error).message}`);
     }

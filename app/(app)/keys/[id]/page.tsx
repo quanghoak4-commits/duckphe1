@@ -9,8 +9,6 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { ProviderPill, Status } from "@/components/Badges";
 import RevealKey from "./RevealKey";
 import DeleteResourceBtn from "./DeleteResourceBtn";
-import { tokenForConnection } from "@/lib/azureAuth";
-import { getQuotaUsages } from "@/lib/azureManage";
 import KeyModels from "./KeyModels";
 
 export default async function KeyPage({ params }: { params: Promise<{ id: string }> }) {
@@ -22,21 +20,9 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
   const isAdmin = !!user; // chủ key hoặc admin (đã kiểm tra ở requireOwner)
   const cost = keyCosts().get(id) || emptyCost();
   const conn = k.connection_id ? connectionsRepo.list().find((c) => c.id === k.connection_id) : undefined;
-  // Mức TPM tối đa thật của từng model (đọc quota region), để biết còn kéo được tới đâu.
+  // Mức TPM tối đa thật của từng model đã được lưu sẵn khi làm mới (không gọi Azure lúc tải cho nhanh).
   const maxTpm = new Map<string, number>();
-  if (k.connection_id && k.resource_id && k.region && deps.length) {
-    try {
-      const token = await tokenForConnection(k.connection_id);
-      const sub = k.resource_id.split("/")[2];
-      const usages = await getQuotaUsages(token, sub, k.region);
-      for (const d of deps) {
-        const skuL = (d.sku || "globalstandard").toLowerCase().replace(/\s/g, "");
-        const mdl = (d.model || "").toLowerCase();
-        const q = usages.find((u) => u.name.includes(skuL) && mdl && u.name.includes(mdl));
-        if (q && q.limit) maxTpm.set(d.name, q.limit * 1000);
-      }
-    } catch { /* không đọc được quota thì thôi */ }
-  }
+  for (const d of deps) if (d.max_tpm != null) maxTpm.set(d.name, d.max_tpm);
 
   return (
     <>

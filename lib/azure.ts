@@ -52,6 +52,7 @@ export type DetectedDeployment = {
   tpm?: number | null;
   rpm?: number | null;
   createdAt?: string | null;
+  maxTpm?: number | null;
   source: "arm" | "dataplane" | "headers";
 };
 
@@ -436,6 +437,15 @@ export async function listAccountKeys(token: string, accountId: string): Promise
   } catch {
     return null;
   }
+}
+
+/** Tạo lại API key của resource (Azure cấp key mới, key cũ ngừng hoạt động ngay). Trả về key mới. */
+export async function regenerateAccountKey(token: string, accountId: string, keyName: "Key1" | "Key2" = "Key1"): Promise<string | null> {
+  const j = await arm<{ key1?: string; key2?: string }>(token, `${accountId}/regenerateKey?api-version=2024-10-01`, {
+    method: "POST",
+    body: JSON.stringify({ keyName }),
+  });
+  return (keyName === "Key1" ? j.key1 : j.key2) || j.key1 || j.key2 || null;
 }
 
 /** Chọn endpoint phù hợp cho GPT (Azure OpenAI) hoặc Claude (Foundry) từ danh sách endpoint của resource. */

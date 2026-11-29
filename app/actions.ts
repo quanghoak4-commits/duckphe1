@@ -18,7 +18,7 @@ import { startDeviceLogin, pollDeviceLogin, type PollResult, getWebApp, startWeb
 import { normalizeProxy, testProxy, maskProxy } from "@/lib/net";
 import { headers } from "next/headers";
 import { requireOwner, scopeOf, canAccess } from "@/lib/owner";
-import { normalizeEndpoint, getArmToken, listCognitiveAccounts } from "@/lib/azure";
+import { normalizeEndpoint, getArmToken, listCognitiveAccounts, regenerateAccountKey } from "@/lib/azure";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const asProvider = (v: unknown): Provider => (v === "claude" ? "claude" : "gpt");
@@ -103,6 +103,26 @@ export async function refreshKeyAction(id: number) {
   await refreshKeys([id]);
   revalidatePath(`/keys/${id}`);
   revalidatePath("/");
+}
+
+/** Reset API key: Azure cấp key mới, thay thẳng vào key đang lưu. Key cũ ngừng hoạt động ngay. */
+export async function resetKeyAction(id: number): Promise<{ ok?: string; error?: string; key?: string }> {
+  const user = await requireOwner("api_keys", id);
+  const k = keysRepo.get(id);
+  if (!k) return { error: "Không tìm thấy key." };
+  if (!k.connection_id || !k.resource_id) return { error: "Key này chưa gắn với resource Azure nên không reset được." };
+  try {
+    const token = await tokenForConnection(k.connection_id);
+    const newKey = await regenerateAccountKey(token, k.resource_id, "Key1");
+    if (!newKey) return { error: "Azure không trả về key mới." };
+    keysRepo.setSecret(id, newKey);
+    audit(user.id, "keys.reset", String(id));
+    revalidatePath(`/keys/${id}`);
+    revalidatePath("/");
+    return { ok: "Đã reset key. Key mới đã thay vào phần Thông tin.", key: newKey };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
 }
 
 export async function refreshAllAction() {

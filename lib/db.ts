@@ -128,6 +128,8 @@ const migrations: string[] = [
   `,
   // 9: ngày + giờ tạo của từng model (deployment), lấy từ Azure
   `ALTER TABLE deployments ADD COLUMN created_at TEXT;`,
+  // 10: lưu sẵn mức TPM tối đa của từng model để trang không phải gọi Azure lúc tải
+  `ALTER TABLE deployments ADD COLUMN max_tpm INTEGER;`,
 ];
 
 function migrate(db: Database.Database) {

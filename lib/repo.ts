@@ -39,6 +39,7 @@ export type DeploymentRow = {
   tpm: number | null;
   rpm: number | null;
   created_at: string | null;
+  max_tpm: number | null;
   source: string;
 };
 
@@ -97,6 +98,11 @@ export const keysRepo = {
   remove(id: number) {
     getDb().prepare("DELETE FROM api_keys WHERE id = ?").run(id);
   },
+  /** Thay trực tiếp API key (sau khi reset trên Azure). */
+  setSecret(id: number, newKey: string) {
+    const k = newKey.trim();
+    getDb().prepare("UPDATE api_keys SET api_key_enc = ?, key_last4 = ?, status = 'ok', last_error = NULL WHERE id = ?").run(encrypt(k), k.slice(-4), id);
+  },
   saveDetection(
     id: number,
     d: {
@@ -135,9 +141,9 @@ export const keysRepo = {
       if (d.deployments) {
         db.prepare("DELETE FROM deployments WHERE key_id = ?").run(id);
         const ins = db.prepare(
-          "INSERT INTO deployments (key_id, name, model, model_version, sku, tpm, rpm, created_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO deployments (key_id, name, model, model_version, sku, tpm, rpm, created_at, max_tpm, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         );
-        for (const x of d.deployments) ins.run(id, x.name, x.model ?? null, x.modelVersion ?? null, x.sku ?? null, x.tpm ?? null, x.rpm ?? null, x.createdAt ?? null, x.source);
+        for (const x of d.deployments) ins.run(id, x.name, x.model ?? null, x.modelVersion ?? null, x.sku ?? null, x.tpm ?? null, x.rpm ?? null, x.createdAt ?? null, x.maxTpm ?? null, x.source);
       }
     })();
   },
