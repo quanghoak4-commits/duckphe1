@@ -10,7 +10,7 @@ import { refreshAll, refreshKeys } from "@/lib/refresh";
 import { sitesRepo } from "@/lib/sites";
 import { setSetting } from "@/lib/costs";
 import { renameConnection, importKeysFromAccount } from "@/lib/accounts";
-import { createAiResource, deployModel, quickCreateResource, deployPreset } from "@/lib/azureManage";
+import { createAiResource, deployModel, quickCreateResource, deployPreset, bumpDeploymentToMax } from "@/lib/azureManage";
 import { tokenForConnection } from "@/lib/azureAuth";
 import { setAiSetting } from "@/lib/botAi";
 import { checkToken, setBotToken, newLinkCode, unlinkChat, linkedChats, notifyAll, costText } from "@/lib/telegram";
@@ -459,6 +459,22 @@ export async function deployPresetAction(connectionId: number, accountId: string
     revalidatePath("/");
     revalidatePath(`/accounts/${connectionId}`);
     return { ok: `Đã triển khai ${r.deployed.length} model.`, deployed: r.deployed, skipped: r.skipped };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function bumpTpmAction(connectionId: number, accountId: string, deploymentName: string): Promise<{ ok?: string; error?: string }> {
+  const user = await requireOwner("connections", connectionId);
+  try {
+    const token = await tokenForConnection(connectionId);
+    const r = await bumpDeploymentToMax(token, accountId, deploymentName);
+    if (!r.ok) return { error: r.error };
+    const ids = keysRepo.list().filter((k) => k.resource_id?.toLowerCase() === accountId.toLowerCase()).map((k) => k.id);
+    await refreshKeys(ids);
+    audit(user.id, "azure.bump_tpm", `${deploymentName} -> ${r.capacity}`);
+    revalidatePath(`/accounts/${connectionId}/deploy`);
+    return { ok: `Đã kéo ${deploymentName} lên ${(r.capacity || 0) * 1000} TPM.` };
   } catch (e) {
     return { error: (e as Error).message };
   }

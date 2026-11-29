@@ -3,10 +3,11 @@ import { notFound } from "next/navigation";
 import { requireOwner, scopeOf } from "@/lib/owner";
 import { connectionsRepo } from "@/lib/repo";
 import { tokenForConnection } from "@/lib/azureAuth";
-import { listCognitiveAccounts, type ArmAccount } from "@/lib/azure";
+import { listCognitiveAccounts, listArmDeployments, type ArmAccount, type DetectedDeployment } from "@/lib/azure";
 import { listAvailableModels, type AvailableModel, PRESETS } from "@/lib/azureManage";
 import DeployForm from "./DeployForm";
 import PresetDeploy from "./PresetDeploy";
+import Deployments from "./Deployments";
 
 export default async function DeployPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ r?: string; created?: string }> }) {
   const id = Number((await params).id);
@@ -17,12 +18,16 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
   let error: string | null = null;
   let resources: ArmAccount[] = [];
   let models: AvailableModel[] = [];
+  let deps: DetectedDeployment[] = [];
   let selected: ArmAccount | undefined;
   try {
     const token = await tokenForConnection(id);
     resources = (await listCognitiveAccounts(token)).filter((a) => a.kind === "AIServices" || a.kind === "OpenAI");
     selected = resources.find((a) => a.id.toLowerCase() === sp.r?.toLowerCase());
-    if (selected) models = await listAvailableModels(token, selected.subscriptionId, selected.location);
+    if (selected) {
+      models = await listAvailableModels(token, selected.subscriptionId, selected.location);
+      deps = await listArmDeployments(token, selected.id);
+    }
   } catch (e) {
     error = (e as Error).message;
   }
@@ -50,6 +55,7 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
 
       {selected && (
         <>
+          {deps.length > 0 && <Deployments connectionId={id} accountId={selected.id} deps={deps.map((d) => ({ name: d.name, model: d.model ?? null, modelVersion: d.modelVersion ?? null, tpm: d.tpm ?? null }))} />}
           <h2>2. Model</h2>
           {PRESETS[selected.location] && <PresetDeploy connectionId={id} accountId={selected.id} location={selected.location} count={PRESETS[selected.location].length} />}
           {models.length === 0 ? <div className="card muted">Region {selected.location} không có model GPT nào triển khai được.</div> : (

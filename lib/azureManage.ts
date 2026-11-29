@@ -160,24 +160,49 @@ export async function deployPreset(token: string, accountId: string, location: s
       continue;
     }
     const sku = m.skus.find((s) => /GlobalStandard/i.test(s.name)) || m.skus.find((s) => /Standard/i.test(s.name)) || m.skus[0];
-    // TPM luôn kéo tối đa; nếu quota không đủ thì hạ dần cho tới khi deploy được.
-    const caps = [...new Set([sku.maxCapacity, Math.floor(sku.maxCapacity / 2), sku.defaultCapacity, 1].filter((c) => c >= 1))].sort((a, b) => b - a);
-    let ok = false;
-    let lastErr = "";
-    for (const cap of caps) {
-      try {
-        await deployModel(token, accountId, { deploymentName: p.deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, capacity: cap });
-        deployed.push(`${p.label} → ${m.name} ${m.version} (TPM ${cap})`);
-        ok = true;
-        break;
-      } catch (e) {
-        lastErr = (e as Error).message;
-        if (!/quota|capacity|InsufficientQuota|exceed/i.test(lastErr)) break; // lỗi khác thì không hạ nữa
-      }
-    }
-    if (!ok) skipped.push({ label: p.label, reason: lastErr.slice(0, 140) });
+    const r = await deployMaxTpm(token, accountId, { deploymentName: p.deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, maxCapacity: sku.maxCapacity, defaultCapacity: sku.defaultCapacity });
+    if (r.ok) deployed.push(`${p.label} → ${m.name} ${m.version} (TPM ${r.capacity! * 1000})`);
+    else skipped.push({ label: p.label, reason: r.error!.slice(0, 140) });
   }
   return { deployed, skipped };
+}
+
+/** Deploy 1 model ở TPM tối đa; thiếu quota thì hạ dần. capacity tính theo đơn vị 1.000 TPM. */
+export async function deployMaxTpm(
+  token: string,
+  accountId: string,
+  m: { deploymentName: string; format: string; model: string; version: string; sku: string; maxCapacity: number; defaultCapacity: number },
+): Promise<{ ok: boolean; capacity?: number; error?: string }> {
+  const caps = [...new Set([m.maxCapacity, Math.floor(m.maxCapacity / 2), Math.floor(m.maxCapacity / 4), m.defaultCapacity, 1].filter((c) => c >= 1))].sort((a, b) => b - a);
+  let lastErr = "";
+  for (const cap of caps) {
+    try {
+      await deployModel(token, accountId, { deploymentName: m.deploymentName, format: m.format, model: m.model, version: m.version, sku: m.sku, capacity: cap });
+      return { ok: true, capacity: cap };
+    } catch (e) {
+      lastErr = (e as Error).message;
+      if (!/quota|capacity|InsufficientQuota|exceed/i.test(lastErr)) break;
+    }
+  }
+  return { ok: false, error: lastErr };
+}
+
+/** Kéo 1 deployment đã có lên TPM tối đa. Tìm maxCapacity + format từ catalog region. */
+export async function bumpDeploymentToMax(token: string, accountId: string, deploymentName: string): Promise<{ ok: boolean; capacity?: number; error?: string }> {
+  const { listArmDeployments } = await import("./azure");
+  const dep = (await listArmDeployments(token, accountId)).find((d) => d.name === deploymentName);
+  if (!dep || !dep.model) return { ok: false, error: "Không tìm thấy deployment." };
+  const sub = accountId.split("/")[2];
+  const models = await listAvailableModels(token, sub, await regionOfAccount(token, accountId));
+  const m = models.find((x) => x.name === dep.model && (!dep.modelVersion || x.version === dep.modelVersion)) || models.find((x) => x.name === dep.model);
+  if (!m) return { ok: false, error: `Catalog không còn model ${dep.model}.` };
+  const sku = m.skus.find((s) => s.name === dep.sku) || m.skus.find((s) => /GlobalStandard/i.test(s.name)) || m.skus[0];
+  return deployMaxTpm(token, accountId, { deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, maxCapacity: sku.maxCapacity, defaultCapacity: sku.defaultCapacity });
+}
+
+async function regionOfAccount(token: string, accountId: string): Promise<string> {
+  const acc = await arm<{ location: string }>(token, `${accountId}?api-version=${CS_API}`);
+  return acc.location;
 }
 
 /** Triển khai 1 model vào resource. capacity tính theo đơn vị 1.000 TPM với GPT. */
