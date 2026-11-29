@@ -8,7 +8,7 @@ import { deleteKeyAction, refreshKeyAction, updateKeyAction } from "@/app/action
 import { SubmitButton } from "@/components/SubmitButton";
 import { ProviderPill, Status } from "@/components/Badges";
 import RevealKey from "./RevealKey";
-import KeyActions from "./KeyActions";
+import DeleteResourceBtn from "./DeleteResourceBtn";
 import KeyModels from "./KeyModels";
 
 export default async function KeyPage({ params }: { params: Promise<{ id: string }> }) {
@@ -28,7 +28,10 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
           <div className="cell-row"><h1>{k.label || k.resource_name || `Key #${k.id}`}</h1><ProviderPill provider={k.provider} /></div>
           <p className="sub"><Status status={k.status} /> · kiểm tra lúc {fmtTime(k.last_checked_at)}</p>
         </div>
-        <form action={refreshKeyAction.bind(null, id)}><SubmitButton className="" pendingText="Đang kiểm tra...">Kiểm tra lại</SubmitButton></form>
+        <div className="row" style={{ gap: 8 }}>
+          <form action={refreshKeyAction.bind(null, id)}><SubmitButton className="" pendingText="Đang kiểm tra...">Kiểm tra lại</SubmitButton></form>
+          {isAdmin && k.connection_id && k.resource_id && <DeleteResourceBtn connectionId={k.connection_id} accountId={k.resource_id} name={k.resource_name} />}
+        </div>
       </div>
       {k.last_error && <div className="alert error">{k.last_error}</div>}
 
@@ -64,9 +67,8 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
 
       {isAdmin && (
         <>
-          <h2>Quản lý</h2>
-          <KeyActions id={id} connectionId={k.connection_id} resourceId={k.resource_id} resourceName={k.resource_name} />
-          <details className="card" style={{ marginTop: 12 }}>
+          <h2>Quản lý key</h2>
+          <details className="card">
             <summary>Sửa key</summary>
             <form action={updateKeyAction.bind(null, id)}>
               <div className="field"><label>Loại mô hình</label>
