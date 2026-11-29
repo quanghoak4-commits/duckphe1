@@ -65,7 +65,9 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
                       <div className="muted small">{a.auth_type === "user" ? a.account_email : `Service principal · ${a.client_id.slice(0, 8)}…`}</div>
                     </Link>
                   </td>
-                  <td>{a.tier ? <span className="pill gpt" style={{ fontSize: 14, fontWeight: 700, padding: "3px 12px", whiteSpace: "nowrap" }}>{a.tier.replace(/^T/, "Tier ")}</span> : <span className="muted">—</span>}</td>
+                  <td>{a.status === "error"
+                    ? <span className="pill" title={a.last_error || "Tài khoản lỗi"} style={{ fontSize: 14, fontWeight: 700, padding: "3px 12px", whiteSpace: "nowrap", background: "rgba(220,38,38,.12)", color: "var(--err)" }}>{a.tier ? `${a.tier.replace(/^T/, "Tier ")} ⚠` : "Lỗi ⚠"}</span>
+                    : a.tier ? <span className="pill gpt" style={{ fontSize: 14, fontWeight: 700, padding: "3px 12px", whiteSpace: "nowrap" }}>{a.tier.replace(/^T/, "Tier ")}</span> : <span className="muted">—</span>}</td>
                   <td className="num">{a.activeKeys}/{a.keyCount}</td>
                   <td className="num">{fmtUsd(a.cost.today)}</td>
                   <td className="num">{fmtUsd(a.cost.total)}</td>
