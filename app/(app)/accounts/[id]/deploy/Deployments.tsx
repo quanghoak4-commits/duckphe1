@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { bumpTpmAction } from "@/app/actions";
+import { bumpTpmAction, bumpAllTpmAction } from "@/app/actions";
 
 type Dep = { name: string; model: string | null; modelVersion: string | null; tpm: number | null };
 
@@ -14,9 +14,13 @@ export default function Deployments({ connectionId, accountId, deps }: { connect
     setMsg(await bumpTpmAction(connectionId, accountId, name));
     setBusy(null);
   };
+  const bumpAll = async () => { setBusy("__all__"); setMsg({}); setMsg(await bumpAllTpmAction(connectionId, accountId)); setBusy(null); };
   return (
     <div className="card" style={{ marginBottom: 16 }}>
-      <div className="name" style={{ marginBottom: 8 }}>Model đã triển khai</div>
+      <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+        <div className="name">Model đã triển khai</div>
+        <button type="button" className="primary" disabled={!!busy} onClick={bumpAll}>{busy === "__all__" ? "Đang kéo tất cả..." : "Kéo tất cả về max TPM"}</button>
+      </div>
       {msg.ok && <div className="alert ok">{msg.ok}</div>}
       {msg.error && <div className="alert error">{msg.error}</div>}
       <div className="table"><div className="table-scroll"><table>

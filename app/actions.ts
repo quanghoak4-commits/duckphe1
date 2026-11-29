@@ -480,6 +480,29 @@ export async function bumpTpmAction(connectionId: number, accountId: string, dep
   }
 }
 
+export async function bumpAllTpmAction(connectionId: number, accountId: string): Promise<{ ok?: string; error?: string }> {
+  const user = await requireOwner("connections", connectionId);
+  try {
+    const token = await tokenForConnection(connectionId);
+    const { listArmDeployments } = await import("@/lib/azure");
+    const deps = await listArmDeployments(token, accountId);
+    let done = 0;
+    const fails: string[] = [];
+    for (const d of deps) {
+      const r = await bumpDeploymentToMax(token, accountId, d.name);
+      if (r.ok) done++;
+      else fails.push(`${d.name}: ${(r.error || "").slice(0, 80)}`);
+    }
+    const ids = keysRepo.list().filter((k) => k.resource_id?.toLowerCase() === accountId.toLowerCase()).map((k) => k.id);
+    await refreshKeys(ids);
+    audit(user.id, "azure.bump_all_tpm", `${accountId} ${done}/${deps.length}`);
+    revalidatePath(`/accounts/${connectionId}/deploy`);
+    return fails.length ? { ok: `Đã kéo ${done}/${deps.length} model lên max. Lỗi: ${fails.join("; ")}` } : { ok: `Đã kéo cả ${done} model lên max TPM.` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 // ───── Bot Telegram ─────
 export type BotState = { error?: string; ok?: string; code?: string };
 
