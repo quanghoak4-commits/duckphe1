@@ -25,7 +25,7 @@ export default function PasswordLogin({ onFallback }: { onFallback: () => void }
             <button type="button" className="ghost" onClick={() => setShow((v) => !v)}>{show ? "Ẩn" : "Hiện"}</button>
           </div>
         </div>
-        <div style={{ flex: 1, minWidth: 200 }}><label>Proxy (không bắt buộc)</label><input name="proxy" placeholder="http://user:pass@ip:port" autoComplete="off" /></div>
+        <div style={{ flex: 1, minWidth: 200 }}><label>Proxy (không bắt buộc)</label><input name="proxy" placeholder="Server:Port:Username:Password" autoComplete="off" /></div>
         <SubmitButton className="primary" pendingText="Đang đăng nhập...">Đăng nhập</SubmitButton>
       </div>
       <p className="faint small" style={{ marginBottom: 0 }}>

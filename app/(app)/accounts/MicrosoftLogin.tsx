@@ -59,7 +59,7 @@ export default function MicrosoftLogin({ redirectMode }: { redirectMode: boolean
       <div className="row" style={{ alignItems: "flex-end" }}>
         <div style={{ flex: 1, maxWidth: 420 }}>
           <label>Proxy cho tài khoản này (không bắt buộc)</label>
-          <input value={proxy} onChange={(e) => setProxy(e.target.value)} placeholder="http://user:pass@ip:port hoặc ip:port:user:pass" autoComplete="off" />
+          <input value={proxy} onChange={(e) => setProxy(e.target.value)} placeholder="Server:Port:Username:Password" autoComplete="off" />
         </div>
         <button type="button" className="primary" onClick={() => start()} disabled={s.step === "starting"}>
           {s.step === "starting" ? "Đang mở..." : redirectMode ? "Đăng nhập Microsoft" : "+ Thêm tài khoản Azure"}

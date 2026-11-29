@@ -12,7 +12,7 @@ export default function ProxyForm({ id, current }: { id: number; current: string
       <div className="row" style={{ alignItems: "flex-end" }}>
         <div style={{ flex: 1, maxWidth: 460 }}>
           <label>Proxy {current ? <span className="faint small mono">(đang dùng {current})</span> : <span className="faint small">(chưa có, đi thẳng từ server)</span>}</label>
-          <input name="proxy" placeholder="http://user:pass@ip:port · để trống rồi Lưu để bỏ proxy" autoComplete="off" />
+          <input name="proxy" placeholder="Server:Port:Username:Password · để trống rồi Lưu để bỏ proxy" autoComplete="off" />
         </div>
         <SubmitButton pendingText="Đang kiểm tra...">Lưu proxy</SubmitButton>
       </div>

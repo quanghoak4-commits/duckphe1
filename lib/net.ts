@@ -6,17 +6,38 @@ import { ProxyAgent, fetch as undiciFetch } from "undici";
 
 const agents = new Map<string, ProxyAgent>();
 
-/** Chuẩn hoá chuỗi proxy người dùng nhập. Trả về null nếu để trống. Ném lỗi nếu sai định dạng. */
+const PROXY_HELP = "Proxy sai định dạng. Nhập dạng ip:port:user:pass (hoặc chỉ ip:port), hệ thống tự hiểu.";
+
+/** Chuẩn hoá chuỗi proxy người dùng nhập. Trả về null nếu để trống. Ném lỗi nếu sai định dạng.
+ *  Chấp nhận: ip:port:user:pass, ip:port, user:pass@ip:port, http(s)://... — mặc định HTTP, không cần chọn kiểu. */
 export function normalizeProxy(raw: string | null | undefined): string | null {
-  let s = (raw || "").trim();
+  let s = (raw || "").trim().replace(/\s+/g, "");
   if (!s) return null;
-  // Cho phép dạng host:port:user:pass hay gặp khi mua proxy.
-  const parts = s.split(":");
-  if (!s.includes("://") && !s.includes("@") && parts.length === 4) s = `http://${encodeURIComponent(parts[2])}:${encodeURIComponent(parts[3])}@${parts[0]}:${parts[1]}`;
-  if (!s.includes("://")) s = `http://${s}`;
-  const u = new URL(s);
-  if (!/^https?:$/.test(u.protocol)) throw new Error("Chỉ hỗ trợ proxy HTTP/HTTPS (http://user:pass@ip:port).");
-  if (!u.hostname || !u.port) throw new Error("Proxy cần có địa chỉ và cổng, vd http://user:pass@1.2.3.4:8080");
+
+  // Nếu chưa có scheme: tự dựng URL http:// từ các dạng người dùng hay nhập.
+  if (!/^[a-z0-9]+:\/\//i.test(s)) {
+    const parts = s.split(":");
+    if (parts.length >= 2 && /^\d+$/.test(parts[1])) {
+      // dạng ip:port[:user:pass] — trường thứ 2 là cổng. Phần sau user là mật khẩu (có thể chứa ':' hoặc '@').
+      const [host, port, user, ...passRest] = parts;
+      const auth = user ? `${encodeURIComponent(user)}:${encodeURIComponent(passRest.join(":"))}@` : "";
+      s = `http://${auth}${host}:${port}`;
+    } else if (s.includes("@")) {
+      // dạng user:pass@ip:port
+      s = `http://${s}`;
+    } else {
+      throw new Error(PROXY_HELP);
+    }
+  }
+
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    throw new Error(PROXY_HELP);
+  }
+  if (!/^https?:$/.test(u.protocol)) throw new Error("Proxy chỉ hỗ trợ HTTP/HTTPS. Nhập dạng ip:port:user:pass.");
+  if (!u.hostname || !u.port) throw new Error("Proxy cần có địa chỉ và cổng, vd 1.2.3.4:8080:user:pass");
   return u.toString().replace(/\/$/, "");
 }
 
