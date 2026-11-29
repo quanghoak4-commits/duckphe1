@@ -1,0 +1,409 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import bcrypt from "bcryptjs";
+import { login, logout, requireAdmin, requireUser } from "@/lib/auth";
+import { audit, getDb } from "@/lib/db";
+import { keysRepo, connectionsRepo, type Provider } from "@/lib/repo";
+import { refreshAll, refreshKeys } from "@/lib/refresh";
+import { sitesRepo } from "@/lib/sites";
+import { setSetting } from "@/lib/costs";
+import { renameConnection, importKeysFromAccount } from "@/lib/accounts";
+import { createAiResource, deployModel } from "@/lib/azureManage";
+import { tokenForConnection } from "@/lib/azureAuth";
+import { checkToken, setBotToken, newLinkCode, unlinkChat, linkedChats, notifyAll, costText } from "@/lib/telegram";
+import { startDeviceLogin, pollDeviceLogin, type PollResult } from "@/lib/azureAuth";
+import { normalizeEndpoint, getArmToken, listCognitiveAccounts } from "@/lib/azure";
+
+const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+const asProvider = (v: unknown): Provider => (v === "claude" ? "claude" : "gpt");
+
+// ───── Đăng nhập ─────
+export async function loginAction(_: unknown, form: FormData) {
+  const ok = await login(str(form, "email"), String(form.get("password") ?? ""));
+  if (!ok) return { error: "Email hoặc mật khẩu không đúng." };
+  redirect("/");
+}
+
+export async function logoutAction() {
+  await logout();
+  redirect("/login");
+}
+
+// ───── API key ─────
+export type AddKeysState = { error?: string; added?: number };
+
+export async function addKeysAction(_: AddKeysState, form: FormData): Promise<AddKeysState> {
+  const user = await requireAdmin();
+  const endpoints = form.getAll("endpoint").map(String);
+  const keys = form.getAll("apiKey").map(String);
+  const labels = form.getAll("label").map(String);
+  const providers = form.getAll("provider").map(asProvider);
+  const rows = endpoints
+    .map((endpoint, i) => ({
+      provider: providers[i] ?? "gpt",
+      endpoint: endpoint.trim(),
+      apiKey: (keys[i] ?? "").trim(),
+      label: (labels[i] ?? "").trim(),
+    }))
+    .filter((r) => r.endpoint || r.apiKey);
+  if (!rows.length) return { error: "Hãy điền ít nhất 1 dòng endpoint và key." };
+  for (const [i, r] of rows.entries()) {
+    if (!r.endpoint || !r.apiKey) return { error: `Dòng ${i + 1}: cần điền cả endpoint và key.` };
+    try {
+      normalizeEndpoint(r.endpoint);
+    } catch {
+      return { error: `Dòng ${i + 1}: endpoint không hợp lệ.` };
+    }
+  }
+  const ids = rows.map((r) => keysRepo.create(r, user.id));
+  audit(user.id, "keys.add", `${ids.length} key: ${ids.join(",")}`);
+  // Phát hiện region/TPM ngay, không bắt người dùng chờ.
+  refreshKeys(ids).catch((e) => console.error("[refresh]", e));
+  revalidatePath("/");
+  redirect(`/?added=${ids.length}`);
+}
+
+export async function updateKeyAction(id: number, form: FormData) {
+  const user = await requireAdmin();
+  keysRepo.update(id, {
+    provider: asProvider(str(form, "provider")),
+    label: str(form, "label"),
+    endpoint: str(form, "endpoint"),
+    notes: str(form, "notes"),
+    apiKey: str(form, "apiKey") || undefined,
+  });
+  audit(user.id, "keys.update", String(id));
+  await refreshKeys([id]);
+  revalidatePath(`/keys/${id}`);
+  revalidatePath("/");
+}
+
+export async function deleteKeyAction(id: number) {
+  const user = await requireAdmin();
+  keysRepo.remove(id);
+  audit(user.id, "keys.delete", String(id));
+  revalidatePath("/");
+  redirect("/");
+}
+
+export async function revealKeyAction(id: number): Promise<string> {
+  const user = await requireAdmin();
+  audit(user.id, "keys.reveal", String(id));
+  return keysRepo.secret(id);
+}
+
+export async function refreshKeyAction(id: number) {
+  await requireUser();
+  await refreshKeys([id]);
+  revalidatePath(`/keys/${id}`);
+  revalidatePath("/");
+}
+
+export async function refreshAllAction() {
+  await requireUser();
+  await refreshAll();
+  revalidatePath("/");
+}
+
+// ───── Kết nối Azure (service principal) ─────
+export type ConnState = { error?: string; ok?: string };
+
+export async function addConnectionAction(_: ConnState, form: FormData): Promise<ConnState> {
+  const user = await requireAdmin();
+  const input = {
+    name: str(form, "name") || "Azure",
+    tenantId: str(form, "tenantId"),
+    clientId: str(form, "clientId"),
+    clientSecret: str(form, "clientSecret"),
+  };
+  if (!input.tenantId || !input.clientId || !input.clientSecret) return { error: "Cần điền Tenant ID, Client ID và Client secret." };
+  let found = 0;
+  try {
+    const token = await getArmToken(input);
+    found = (await listCognitiveAccounts(token)).length;
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  const id = connectionsRepo.create(input);
+  connectionsRepo.setStatus(id, "ok", null);
+  audit(user.id, "connections.add", `${id} ${input.name}`);
+  refreshAll().catch((e) => console.error("[refresh]", e));
+  revalidatePath("/settings");
+  revalidatePath("/accounts");
+  return { ok: `Đã kết nối. Tìm thấy ${found} resource AI. Đang cập nhật dữ liệu cho các key...` };
+}
+
+export async function deleteConnectionAction(id: number) {
+  const user = await requireAdmin();
+  connectionsRepo.remove(id);
+  audit(user.id, "connections.delete", String(id));
+  revalidatePath("/settings");
+  revalidatePath("/accounts");
+}
+
+// ───── Người dùng ─────
+export type UserState = { error?: string; ok?: string };
+
+export async function addUserAction(_: UserState, form: FormData): Promise<UserState> {
+  const admin = await requireAdmin();
+  const email = str(form, "email").toLowerCase();
+  const password = String(form.get("password") ?? "");
+  const role = str(form, "role") === "admin" ? "admin" : "member";
+  if (!email.includes("@")) return { error: "Email không hợp lệ." };
+  if (password.length < 8) return { error: "Mật khẩu cần ít nhất 8 ký tự." };
+  try {
+    getDb()
+      .prepare("INSERT INTO users (email, name, password_hash, role) VALUES (?, ?, ?, ?)")
+      .run(email, str(form, "name"), bcrypt.hashSync(password, 10), role);
+  } catch {
+    return { error: "Email này đã tồn tại." };
+  }
+  audit(admin.id, "users.add", `${email} (${role})`);
+  revalidatePath("/users");
+  return { ok: `Đã tạo tài khoản ${email}.` };
+}
+
+export async function toggleUserAction(id: number) {
+  const admin = await requireAdmin();
+  if (id === admin.id) return;
+  getDb().prepare("UPDATE users SET disabled = 1 - disabled WHERE id = ?").run(id);
+  audit(admin.id, "users.toggle", String(id));
+  revalidatePath("/users");
+}
+
+export async function setRoleAction(id: number, role: "admin" | "member") {
+  const admin = await requireAdmin();
+  if (id === admin.id) return;
+  getDb().prepare("UPDATE users SET role = ? WHERE id = ?").run(role, id);
+  audit(admin.id, "users.role", `${id} -> ${role}`);
+  revalidatePath("/users");
+}
+
+export async function resetPasswordAction(id: number, form: FormData) {
+  const admin = await requireAdmin();
+  const password = String(form.get("password") ?? "");
+  if (password.length < 8) return;
+  getDb().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(bcrypt.hashSync(password, 10), id);
+  audit(admin.id, "users.reset_password", String(id));
+  revalidatePath("/users");
+}
+
+export async function changeOwnPasswordAction(_: UserState, form: FormData): Promise<UserState> {
+  const user = await requireUser();
+  const current = String(form.get("current") ?? "");
+  const next = String(form.get("next") ?? "");
+  const row = getDb().prepare("SELECT password_hash FROM users WHERE id = ?").get(user.id) as { password_hash: string };
+  if (!bcrypt.compareSync(current, row.password_hash)) return { error: "Mật khẩu hiện tại không đúng." };
+  if (next.length < 8) return { error: "Mật khẩu mới cần ít nhất 8 ký tự." };
+  getDb().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(bcrypt.hashSync(next, 10), user.id);
+  return { ok: "Đã đổi mật khẩu." };
+}
+
+// ───── Website ─────
+export type SiteState = { error?: string };
+
+export async function saveSiteAction(id: number | null, _: SiteState, form: FormData): Promise<SiteState> {
+  const user = await requireAdmin();
+  const name = str(form, "name");
+  const domain = str(form, "domain").replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+  if (!name && !domain) return { error: "Hãy điền tên hoặc domain của website." };
+  const keyIds = form.getAll("keyId").map(Number).filter(Boolean);
+  const price = (field: string) => {
+    const raw = str(form, field).replace(",", ".");
+    return raw === "" ? null : Number(raw);
+  };
+  const priceCny = price("priceCny");
+  const priceClaudeCny = price("priceClaudeCny");
+  for (const v of [priceCny, priceClaudeCny]) if (v != null && (!Number.isFinite(v) || v < 0)) return { error: "Giá không hợp lệ." };
+  const siteId = sitesRepo.save(id, { name: name || domain, domain, notes: str(form, "notes"), priceCny, priceClaudeCny, keyIds });
+  audit(user.id, id ? "sites.update" : "sites.add", `${siteId} ${domain}`);
+  revalidatePath("/sites");
+  revalidatePath("/");
+  redirect(`/sites/${siteId}`);
+}
+
+export async function deleteSiteAction(id: number) {
+  const user = await requireAdmin();
+  sitesRepo.remove(id);
+  audit(user.id, "sites.delete", String(id));
+  revalidatePath("/sites");
+  redirect("/sites");
+}
+
+// ───── Đăng nhập Microsoft (device code) ─────
+export async function startMicrosoftLoginAction() {
+  await requireAdmin();
+  try {
+    return { ok: true as const, ...(await startDeviceLogin()) };
+  } catch (e) {
+    return { ok: false as const, error: (e as Error).message };
+  }
+}
+
+export async function pollMicrosoftLoginAction(id: string): Promise<PollResult> {
+  const user = await requireAdmin();
+  const r = await pollDeviceLogin(id);
+  if (r.state === "done") {
+    audit(user.id, "connections.microsoft_login", r.email);
+    refreshAll().catch((e) => console.error("[refresh]", e));
+    revalidatePath("/settings");
+  revalidatePath("/accounts");
+  }
+  return r;
+}
+
+// ───── Cài đặt chung ─────
+export type RateState = { error?: string; ok?: string };
+
+export async function saveRateAction(_: RateState, form: FormData): Promise<RateState> {
+  const user = await requireAdmin();
+  const v = Number(str(form, "rate").replace(",", "."));
+  if (!Number.isFinite(v) || v <= 0) return { error: "Tỉ giá không hợp lệ." };
+  setSetting("cny_per_usd", String(v));
+  audit(user.id, "settings.rate", String(v));
+  revalidatePath("/", "layout");
+  return { ok: `Đã lưu tỉ giá ${v} tệ = 1 $.` };
+}
+
+// ───── Nhiều tài khoản Azure ─────
+export async function renameConnectionAction(id: number, form: FormData) {
+  const user = await requireAdmin();
+  const name = str(form, "name");
+  if (!name) return;
+  renameConnection(id, name);
+  audit(user.id, "connections.rename", `${id} ${name}`);
+  revalidatePath("/accounts");
+}
+
+export type ImportState = { error?: string; ok?: string };
+
+export async function importKeysAction(id: number, _: ImportState): Promise<ImportState> {
+  const user = await requireAdmin();
+  try {
+    const r = await importKeysFromAccount(id, user.id);
+    if (r.added.length) await refreshKeys(r.added);
+    revalidatePath("/accounts");
+    revalidatePath("/");
+    const parts = [`Đã quét ${r.scanned} resource, thêm ${r.added.length} key mới.`];
+    if (r.noPermission) parts.push(`${r.noPermission} resource không lấy được key (tài khoản cần quyền Owner hoặc Contributor).`);
+    return { ok: parts.join(" ") };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function refreshAccountAction(id: number) {
+  await requireAdmin();
+  const ids = keysRepo.list().filter((k) => k.connection_id === id).map((k) => k.id);
+  await refreshKeys(ids.length ? ids : undefined);
+  revalidatePath("/accounts");
+}
+
+// ───── Tạo resource / triển khai model trên Azure ─────
+export type ManageState = { error?: string; ok?: string };
+
+export async function createResourceAction(connectionId: number, _: ManageState, form: FormData): Promise<ManageState> {
+  const user = await requireAdmin();
+  const rgChoice = str(form, "resourceGroup");
+  const newRg = rgChoice === "__new__";
+  const input = {
+    subscriptionId: str(form, "subscriptionId"),
+    resourceGroup: newRg ? str(form, "newResourceGroup") : rgChoice,
+    newResourceGroup: newRg,
+    location: str(form, "location"),
+    name: str(form, "name").toLowerCase(),
+  };
+  if (!input.subscriptionId || !input.resourceGroup || !input.location || !input.name) return { error: "Hãy điền đủ các ô." };
+  let id: string;
+  try {
+    const token = await tokenForConnection(connectionId);
+    id = await createAiResource(token, input);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  audit(user.id, "azure.create_resource", id);
+  redirect(`/accounts/${connectionId}/deploy?r=${encodeURIComponent(id)}&created=1`);
+}
+
+export async function deployModelAction(connectionId: number, accountId: string, _: ManageState, form: FormData): Promise<ManageState> {
+  const user = await requireAdmin();
+  const [format, model, version] = str(form, "model").split("|");
+  const input = {
+    deploymentName: str(form, "deploymentName") || model,
+    format,
+    model,
+    version,
+    sku: str(form, "sku"),
+    capacity: Math.max(1, Math.floor(Number(str(form, "capacity")) || 1)),
+  };
+  if (!format || !model || !input.sku) return { error: "Hãy chọn model và loại triển khai." };
+  try {
+    const token = await tokenForConnection(connectionId);
+    await deployModel(token, accountId, input);
+    audit(user.id, "azure.deploy_model", `${accountId} ${input.deploymentName}`);
+    // Tự thêm key (GPT hoặc Claude) cho resource nếu chưa có, rồi cập nhật thông tin.
+    const r = await importKeysFromAccount(connectionId, user.id, accountId);
+    const ids = keysRepo.list().filter((k) => k.resource_id?.toLowerCase() === accountId.toLowerCase()).map((k) => k.id);
+    await refreshKeys([...new Set([...r.added, ...ids])]);
+    revalidatePath("/");
+    revalidatePath(`/accounts/${connectionId}`);
+    return {
+      ok: `Đã triển khai ${input.deploymentName}.${r.added.length ? ` Đã tự thêm ${r.added.length} key mới.` : ""}${r.noPermission ? " Không lấy được key (cần quyền Owner/Contributor)." : ""}`,
+    };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+// ───── Bot Telegram ─────
+export type BotState = { error?: string; ok?: string; code?: string };
+
+export async function saveBotTokenAction(_: BotState, form: FormData): Promise<BotState> {
+  const user = await requireAdmin();
+  const token = str(form, "token");
+  if (!token) return { error: "Hãy dán token bot (lấy từ @BotFather)." };
+  try {
+    const username = await checkToken(token);
+    setBotToken(token);
+    audit(user.id, "telegram.token", username);
+    revalidatePath("/settings");
+    return { ok: `Đã kết nối bot @${username}. Bấm "Tạo mã liên kết" để thêm chat.` };
+  } catch (e) {
+    return { error: `Token không hợp lệ: ${(e as Error).message}` };
+  }
+}
+
+export async function removeBotAction() {
+  const user = await requireAdmin();
+  setBotToken(null);
+  audit(user.id, "telegram.remove", "");
+  revalidatePath("/settings");
+}
+
+export async function linkCodeAction(): Promise<string> {
+  await requireAdmin();
+  return newLinkCode();
+}
+
+export async function unlinkChatAction(id: number) {
+  await requireAdmin();
+  unlinkChat(id);
+  revalidatePath("/settings");
+}
+
+export async function reportHourAction(form: FormData) {
+  await requireAdmin();
+  const h = Math.min(23, Math.max(0, Math.floor(Number(str(form, "hour")))));
+  setSetting("telegram_report_hour", String(h));
+  revalidatePath("/settings");
+}
+
+export async function testBotAction(): Promise<string> {
+  await requireAdmin();
+  const chats = linkedChats();
+  if (!chats.length) return "Chưa có chat nào được liên kết.";
+  await notifyAll(`🔔 Tin thử từ Key Manager\n\n${costText()}`);
+  return `Đã gửi tới ${chats.length} chat.`;
+}
