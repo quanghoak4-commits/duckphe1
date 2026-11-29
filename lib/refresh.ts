@@ -6,6 +6,7 @@ import {
   listCognitiveAccounts,
   matchAccount,
   listArmDeployments,
+  listSubscriptions,
   getTokenUsage30d,
   getDailyCosts,
   type ArmAccount,
@@ -23,6 +24,13 @@ async function loadConnections(): Promise<ConnCtx[]> {
   for (const c of connectionsRepo.list()) {
     try {
       const token = await tokenForConnection(c.id);
+      // Subscription chết / bị vô hiệu hoá: đăng nhập được nhưng không còn subscription nào đang hoạt động.
+      const subs = await listSubscriptions(token).catch(() => []);
+      const enabled = subs.filter((s) => !s.state || s.state === "Enabled");
+      if (subs.length && !enabled.length) {
+        connectionsRepo.setStatus(c.id, "error", "Subscription đã chết hoặc bị vô hiệu hoá.");
+        continue;
+      }
       const accounts = await listCognitiveAccounts(token);
       connectionsRepo.setStatus(c.id, "ok", accounts.length ? null : "Đăng nhập được nhưng không thấy resource nào (kiểm tra quyền Reader).");
       // Tier tài khoản: đọc lại từ Azure mỗi 24 giờ 1 lần (Azure nâng tier thì tự cập nhật).
