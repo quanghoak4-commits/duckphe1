@@ -112,6 +112,14 @@ const migrations: string[] = [
   `ALTER TABLE sites ADD COLUMN price_claude_cny REAL;`,
   // 6: proxy riêng cho từng tài khoản Azure (mã hoá)
   `ALTER TABLE connections ADD COLUMN proxy_enc TEXT;`,
+  // 7: mỗi user có sổ riêng (key dùng created_by sẵn có)
+  `
+  ALTER TABLE connections ADD COLUMN owner_id INTEGER;
+  ALTER TABLE sites ADD COLUMN owner_id INTEGER;
+  UPDATE connections SET owner_id = (SELECT MIN(id) FROM users WHERE role = 'admin') WHERE owner_id IS NULL;
+  UPDATE sites SET owner_id = (SELECT MIN(id) FROM users WHERE role = 'admin') WHERE owner_id IS NULL;
+  UPDATE api_keys SET created_by = (SELECT MIN(id) FROM users WHERE role = 'admin') WHERE created_by IS NULL;
+  `,
 ];
 
 function migrate(db: Database.Database) {

@@ -2,7 +2,7 @@ import { getDb } from "./db";
 import { keysRepo, type ApiKeyRow, type Provider } from "./repo";
 import { keyCosts, emptyCost, addCost, received, cnyPerUsd, type CostStat } from "./costs";
 
-export type SiteRow = { id: number; name: string; domain: string; notes: string; price_cny: number | null; price_claude_cny: number | null; created_at: string };
+export type SiteRow = { id: number; owner_id: number | null; name: string; domain: string; notes: string; price_cny: number | null; price_claude_cny: number | null; created_at: string };
 
 /** Một key trong 1 website. Key dùng chung nhiều website thì chi phí được chia đều. */
 export type SiteKey = ApiKeyRow & { shareCount: number; keyCost: CostStat; siteCost: CostStat };
@@ -17,7 +17,8 @@ export type SiteSummary = SiteRow & {
 };
 
 export const sitesRepo = {
-  list(): SiteRow[] {
+  list(owner?: number | null): SiteRow[] {
+    if (owner != null) return getDb().prepare("SELECT * FROM sites WHERE owner_id = ? ORDER BY name").all(owner) as SiteRow[];
     return getDb().prepare("SELECT * FROM sites ORDER BY name").all() as SiteRow[];
   },
   get(id: number): SiteRow | undefined {
@@ -26,12 +27,12 @@ export const sitesRepo = {
   keyIds(siteId: number): number[] {
     return (getDb().prepare("SELECT key_id FROM site_keys WHERE site_id = ?").all(siteId) as { key_id: number }[]).map((r) => r.key_id);
   },
-  save(id: number | null, input: { name: string; domain: string; notes: string; priceCny: number | null; priceClaudeCny: number | null; keyIds: number[] }): number {
+  save(id: number | null, input: { name: string; domain: string; notes: string; priceCny: number | null; priceClaudeCny: number | null; keyIds: number[] }, ownerId?: number): number {
     const db = getDb();
     return db.transaction(() => {
       let siteId = id;
       if (siteId == null) {
-        siteId = Number(db.prepare("INSERT INTO sites (name, domain, notes, price_cny, price_claude_cny) VALUES (?, ?, ?, ?, ?)").run(input.name, input.domain, input.notes, input.priceCny, input.priceClaudeCny).lastInsertRowid);
+        siteId = Number(db.prepare("INSERT INTO sites (name, domain, notes, price_cny, price_claude_cny, owner_id) VALUES (?, ?, ?, ?, ?, ?)").run(input.name, input.domain, input.notes, input.priceCny, input.priceClaudeCny, ownerId ?? null).lastInsertRowid);
       } else {
         db.prepare("UPDATE sites SET name = ?, domain = ?, notes = ?, price_cny = ?, price_claude_cny = ? WHERE id = ?").run(input.name, input.domain, input.notes, input.priceCny, input.priceClaudeCny, siteId);
         db.prepare("DELETE FROM site_keys WHERE site_id = ?").run(siteId);
@@ -47,7 +48,7 @@ export const sitesRepo = {
 };
 
 /** Tổng hợp chi tiêu và thực nhận của mọi website. */
-export function siteSummaries(): SiteSummary[] {
+export function siteSummaries(owner?: number | null): SiteSummary[] {
   const db = getDb();
   const links = db.prepare("SELECT site_id, key_id FROM site_keys").all() as { site_id: number; key_id: number }[];
   const share = new Map<number, number>();
@@ -56,7 +57,7 @@ export function siteSummaries(): SiteSummary[] {
   const costs = keyCosts();
   const rate = cnyPerUsd();
 
-  return sitesRepo.list().map((s) => {
+  return sitesRepo.list(owner).map((s) => {
     const siteKeys: SiteKey[] = links
       .filter((l) => l.site_id === s.id && keys.has(l.key_id))
       .map((l) => {

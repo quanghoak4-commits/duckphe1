@@ -10,13 +10,14 @@ import { refreshAll, refreshKeys } from "@/lib/refresh";
 import { sitesRepo } from "@/lib/sites";
 import { setSetting } from "@/lib/costs";
 import { renameConnection, importKeysFromAccount } from "@/lib/accounts";
-import { createAiResource, deployModel } from "@/lib/azureManage";
+import { createAiResource, deployModel, quickCreateResource } from "@/lib/azureManage";
 import { tokenForConnection } from "@/lib/azureAuth";
 import { setAiSetting } from "@/lib/botAi";
 import { checkToken, setBotToken, newLinkCode, unlinkChat, linkedChats, notifyAll, costText } from "@/lib/telegram";
-import { startDeviceLogin, pollDeviceLogin, type PollResult, getWebApp, startWebLogin, createWebApp, setConnectionProxy } from "@/lib/azureAuth";
+import { startDeviceLogin, pollDeviceLogin, type PollResult, getWebApp, startWebLogin, createWebApp, setConnectionProxy, passwordLogin } from "@/lib/azureAuth";
 import { normalizeProxy, testProxy, maskProxy } from "@/lib/net";
 import { headers } from "next/headers";
+import { requireOwner, scopeOf, canAccess } from "@/lib/owner";
 import { normalizeEndpoint, getArmToken, listCognitiveAccounts } from "@/lib/azure";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -38,7 +39,7 @@ export async function logoutAction() {
 export type AddKeysState = { error?: string; added?: number };
 
 export async function addKeysAction(_: AddKeysState, form: FormData): Promise<AddKeysState> {
-  const user = await requireAdmin();
+  const user = await requireUser();
   const endpoints = form.getAll("endpoint").map(String);
   const keys = form.getAll("apiKey").map(String);
   const labels = form.getAll("label").map(String);
@@ -69,7 +70,7 @@ export async function addKeysAction(_: AddKeysState, form: FormData): Promise<Ad
 }
 
 export async function updateKeyAction(id: number, form: FormData) {
-  const user = await requireAdmin();
+  const user = await requireOwner("api_keys", id);
   keysRepo.update(id, {
     provider: asProvider(str(form, "provider")),
     label: str(form, "label"),
@@ -84,7 +85,7 @@ export async function updateKeyAction(id: number, form: FormData) {
 }
 
 export async function deleteKeyAction(id: number) {
-  const user = await requireAdmin();
+  const user = await requireOwner("api_keys", id);
   keysRepo.remove(id);
   audit(user.id, "keys.delete", String(id));
   revalidatePath("/");
@@ -92,21 +93,23 @@ export async function deleteKeyAction(id: number) {
 }
 
 export async function revealKeyAction(id: number): Promise<string> {
-  const user = await requireAdmin();
+  const user = await requireOwner("api_keys", id);
   audit(user.id, "keys.reveal", String(id));
   return keysRepo.secret(id);
 }
 
 export async function refreshKeyAction(id: number) {
-  await requireUser();
+  await requireOwner("api_keys", id);
   await refreshKeys([id]);
   revalidatePath(`/keys/${id}`);
   revalidatePath("/");
 }
 
 export async function refreshAllAction() {
-  await requireUser();
-  await refreshAll();
+  const user = await requireUser();
+  const scope = scopeOf(user);
+  if (scope == null) await refreshAll();
+  else await refreshKeys(keysRepo.list(scope).map((k) => k.id));
   revalidatePath("/");
 }
 
@@ -114,7 +117,7 @@ export async function refreshAllAction() {
 export type ConnState = { error?: string; ok?: string };
 
 export async function addConnectionAction(_: ConnState, form: FormData): Promise<ConnState> {
-  const user = await requireAdmin();
+  const user = await requireUser();
   const input = {
     name: str(form, "name") || "Azure",
     tenantId: str(form, "tenantId"),
@@ -129,7 +132,7 @@ export async function addConnectionAction(_: ConnState, form: FormData): Promise
   } catch (e) {
     return { error: (e as Error).message };
   }
-  const id = connectionsRepo.create(input);
+  const id = connectionsRepo.create(input, user.id);
   connectionsRepo.setStatus(id, "ok", null);
   audit(user.id, "connections.add", `${id} ${input.name}`);
   refreshAll().catch((e) => console.error("[refresh]", e));
@@ -139,7 +142,7 @@ export async function addConnectionAction(_: ConnState, form: FormData): Promise
 }
 
 export async function deleteConnectionAction(id: number) {
-  const user = await requireAdmin();
+  const user = await requireOwner("connections", id);
   connectionsRepo.remove(id);
   audit(user.id, "connections.delete", String(id));
   revalidatePath("/settings");
@@ -208,11 +211,12 @@ export async function changeOwnPasswordAction(_: UserState, form: FormData): Pro
 export type SiteState = { error?: string };
 
 export async function saveSiteAction(id: number | null, _: SiteState, form: FormData): Promise<SiteState> {
-  const user = await requireAdmin();
+  const user = id ? await requireOwner("sites", id) : await requireUser();
   const name = str(form, "name");
   const domain = str(form, "domain").replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
   if (!name && !domain) return { error: "Hãy điền tên hoặc domain của website." };
-  const keyIds = form.getAll("keyId").map(Number).filter(Boolean);
+  // Thành viên chỉ gắn được key của chính mình.
+  const keyIds = form.getAll("keyId").map(Number).filter((k) => k && canAccess(user, "api_keys", k));
   const price = (field: string) => {
     const raw = str(form, field).replace(",", ".");
     return raw === "" ? null : Number(raw);
@@ -220,7 +224,7 @@ export async function saveSiteAction(id: number | null, _: SiteState, form: Form
   const priceCny = price("priceCny");
   const priceClaudeCny = price("priceClaudeCny");
   for (const v of [priceCny, priceClaudeCny]) if (v != null && (!Number.isFinite(v) || v < 0)) return { error: "Giá không hợp lệ." };
-  const siteId = sitesRepo.save(id, { name: name || domain, domain, notes: str(form, "notes"), priceCny, priceClaudeCny, keyIds });
+  const siteId = sitesRepo.save(id, { name: name || domain, domain, notes: str(form, "notes"), priceCny, priceClaudeCny, keyIds }, user.id);
   audit(user.id, id ? "sites.update" : "sites.add", `${siteId} ${domain}`);
   revalidatePath("/sites");
   revalidatePath("/");
@@ -228,7 +232,7 @@ export async function saveSiteAction(id: number | null, _: SiteState, form: Form
 }
 
 export async function deleteSiteAction(id: number) {
-  const user = await requireAdmin();
+  const user = await requireOwner("sites", id);
   sitesRepo.remove(id);
   audit(user.id, "sites.delete", String(id));
   revalidatePath("/sites");
@@ -250,14 +254,36 @@ export type MsStart =
   | { ok: false; error: string };
 
 export async function startMicrosoftLoginAction(proxyRaw = "", forceCode = false): Promise<MsStart> {
-  await requireAdmin();
+  const user = await requireUser();
   try {
     const proxy = normalizeProxy(proxyRaw);
     if (proxy) await testProxy(proxy).catch((e) => { throw new Error(`Proxy không dùng được: ${(e as Error).message}`); });
-    if (!forceCode && getWebApp()) return { ok: true, mode: "redirect", url: startWebLogin(await azureRedirectUri(), proxy) };
-    return { ok: true, mode: "code", ...(await startDeviceLogin(proxy)) };
+    if (!forceCode && getWebApp()) return { ok: true, mode: "redirect", url: startWebLogin(await azureRedirectUri(), proxy, user.id) };
+    return { ok: true, mode: "code", ...(await startDeviceLogin(proxy, user.id)) };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
+  }
+}
+
+export type PwLoginState = { ok?: string; error?: string; mfa?: boolean };
+
+/** Đăng nhập ngầm bằng email + mật khẩu Azure (chỉ chạy nếu tài khoản không bật 2FA). */
+export async function passwordLoginAction(_: PwLoginState, form: FormData): Promise<PwLoginState> {
+  const user = await requireUser();
+  const email = str(form, "email");
+  const password = String(form.get("password") ?? "");
+  if (!email || !password) return { error: "Hãy nhập email và mật khẩu Azure." };
+  try {
+    const proxy = normalizeProxy(str(form, "proxy"));
+    if (proxy) await testProxy(proxy).catch((e) => { throw new Error(`Proxy không dùng được: ${(e as Error).message}`); });
+    const r = await passwordLogin(email, password, proxy, user.id);
+    audit(user.id, "connections.password_login", r.email);
+    refreshAll().catch((e) => console.error("[refresh]", e));
+    revalidatePath("/accounts");
+    return { ok: `Đã kết nối ${r.email}. Đang lấy dữ liệu...` };
+  } catch (e) {
+    const err = e as { message: string; code?: string };
+    return { error: err.message, mfa: (err as any).code === "mfa" };
   }
 }
 
@@ -274,7 +300,7 @@ export async function createWebAppAction(connectionId: number): Promise<{ ok?: s
 }
 
 export async function setProxyAction(connectionId: number, _: unknown, form: FormData): Promise<{ ok?: string; error?: string }> {
-  const user = await requireAdmin();
+  const user = await requireOwner("connections", connectionId);
   try {
     const proxy = normalizeProxy(str(form, "proxy"));
     let ip = "";
@@ -289,8 +315,8 @@ export async function setProxyAction(connectionId: number, _: unknown, form: For
 }
 
 export async function pollMicrosoftLoginAction(id: string): Promise<PollResult> {
-  const user = await requireAdmin();
-  const r = await pollDeviceLogin(id);
+  const user = await requireUser();
+  const r = await pollDeviceLogin(id, user.id);
   if (r.state === "done") {
     audit(user.id, "connections.microsoft_login", r.email);
     refreshAll().catch((e) => console.error("[refresh]", e));
@@ -315,7 +341,7 @@ export async function saveRateAction(_: RateState, form: FormData): Promise<Rate
 
 // ───── Nhiều tài khoản Azure ─────
 export async function renameConnectionAction(id: number, form: FormData) {
-  const user = await requireAdmin();
+  const user = await requireOwner("connections", id);
   const name = str(form, "name");
   if (!name) return;
   renameConnection(id, name);
@@ -326,7 +352,7 @@ export async function renameConnectionAction(id: number, form: FormData) {
 export type ImportState = { error?: string; ok?: string };
 
 export async function importKeysAction(id: number, _: ImportState): Promise<ImportState> {
-  const user = await requireAdmin();
+  const user = await requireOwner("connections", id);
   try {
     const r = await importKeysFromAccount(id, user.id);
     if (r.added.length) await refreshKeys(r.added);
@@ -341,7 +367,7 @@ export async function importKeysAction(id: number, _: ImportState): Promise<Impo
 }
 
 export async function refreshAccountAction(id: number) {
-  await requireAdmin();
+  await requireOwner("connections", id);
   const ids = keysRepo.list().filter((k) => k.connection_id === id).map((k) => k.id);
   await refreshKeys(ids.length ? ids : undefined);
   revalidatePath("/accounts");
@@ -351,7 +377,7 @@ export async function refreshAccountAction(id: number) {
 export type ManageState = { error?: string; ok?: string };
 
 export async function createResourceAction(connectionId: number, _: ManageState, form: FormData): Promise<ManageState> {
-  const user = await requireAdmin();
+  const user = await requireOwner("connections", connectionId);
   const rgChoice = str(form, "resourceGroup");
   const newRg = rgChoice === "__new__";
   const input = {
@@ -373,8 +399,22 @@ export async function createResourceAction(connectionId: number, _: ManageState,
   redirect(`/accounts/${connectionId}/deploy?r=${encodeURIComponent(id)}&created=1`);
 }
 
+export async function quickCreateResourceAction(connectionId: number, _: ManageState, form: FormData): Promise<ManageState> {
+  const user = await requireOwner("connections", connectionId);
+  const location = str(form, "location");
+  try {
+    const token = await tokenForConnection(connectionId);
+    const id = await quickCreateResource(token, location);
+    audit(user.id, "azure.quick_create", id);
+    redirect(`/accounts/${connectionId}/deploy?r=${encodeURIComponent(id)}&created=1`);
+  } catch (e) {
+    if (((e as { digest?: string }).digest ?? "").startsWith("NEXT_REDIRECT")) throw e;
+    return { error: (e as Error).message };
+  }
+}
+
 export async function deployModelAction(connectionId: number, accountId: string, _: ManageState, form: FormData): Promise<ManageState> {
-  const user = await requireAdmin();
+  const user = await requireOwner("connections", connectionId);
   const [format, model, version] = str(form, "model").split("|");
   const input = {
     deploymentName: str(form, "deploymentName") || model,

@@ -1,18 +1,21 @@
 import Link from "next/link";
-import { requireAdmin } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
+import { scopeOf } from "@/lib/owner";
 import { accountSummaries } from "@/lib/accounts";
 import { fmtTime, fmtUsd } from "@/lib/format";
 import { Status } from "@/components/Badges";
 import MicrosoftLogin from "./MicrosoftLogin";
+import AccountLogin from "./AccountLogin";
 import AddConnectionForm from "./AddConnectionForm";
 import EnableRedirect from "./EnableRedirect";
 import { getWebApp } from "@/lib/azureAuth";
 
 export default async function AccountsPage({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string }> }) {
-  await requireAdmin();
+  const user = await requireUser();
+  const isAdmin = user.role === "admin";
   const q = await searchParams;
   const redirectMode = !!getWebApp();
-  const accounts = accountSummaries();
+  const accounts = accountSummaries(scopeOf(user));
   const total = accounts.reduce((s, a) => s + a.cost.total, 0);
   const today = accounts.reduce((s, a) => s + a.cost.today, 0);
 
@@ -28,16 +31,10 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
       <div className="card" style={{ marginBottom: 20 }}>
         {q.ok && <div className="alert ok">Đã kết nối {q.ok}. Đang lấy dữ liệu cho các key...</div>}
         {q.err && <div className="alert error">Đăng nhập Microsoft thất bại: {q.err}</div>}
-        <MicrosoftLogin redirectMode={redirectMode} />
-        <p className="faint small" style={{ marginBottom: 0 }}>
-          {redirectMode
-            ? "Bấm Đăng nhập Microsoft, đăng nhập tài khoản dùng ở ai.azure.com, xong sẽ tự quay về đây. Tài khoản được lưu trên server nên cả nhóm dùng chung, không ai phải đăng nhập lại trên máy mình."
-            : "Đăng nhập bằng tài khoản dùng ở ai.azure.com."}{" "}
-          Proxy (nếu có) được dùng cho mọi lệnh gọi Azure của tài khoản đó.
-        </p>
+        <AccountLogin redirectMode={redirectMode} />
       </div>
 
-      {!redirectMode && accounts.some((a) => a.auth_type === "user") && (
+      {isAdmin && !redirectMode && accounts.some((a) => a.auth_type === "user") && (
         <details className="card" style={{ marginBottom: 20 }}>
           <summary>Bật đăng nhập kiểu chuyển trang (không cần nhập mã)</summary>
           <p className="muted small" style={{ marginTop: 0 }}>Làm 1 lần: tạo 1 app đăng nhập trong Microsoft Entra của tài khoản đã kết nối. Sau đó mọi người chỉ cần bấm Đăng nhập Microsoft là xong.</p>

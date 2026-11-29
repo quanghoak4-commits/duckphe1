@@ -6,6 +6,7 @@ export type Provider = "gpt" | "claude";
 
 export type ApiKeyRow = {
   id: number;
+  created_by: number | null;
   provider: Provider;
   label: string;
   endpoint: string;
@@ -42,6 +43,7 @@ export type DeploymentRow = {
 
 export type ConnectionRow = {
   id: number;
+  owner_id: number | null;
   auth_type: string;
   account_email: string | null;
   name: string;
@@ -53,10 +55,12 @@ export type ConnectionRow = {
 };
 
 const KEY_COLS =
-  "id,provider,label,endpoint,key_last4,notes,connection_id,subscription_id,resource_id,resource_name,kind,region,status,last_error,last_checked_at,tokens_in_30d,tokens_out_30d,cost_mtd,cost_currency,cost_updated_at,created_at";
+  "created_by,id,provider,label,endpoint,key_last4,notes,connection_id,subscription_id,resource_id,resource_name,kind,region,status,last_error,last_checked_at,tokens_in_30d,tokens_out_30d,cost_mtd,cost_currency,cost_updated_at,created_at";
 
 export const keysRepo = {
-  list(): ApiKeyRow[] {
+  /** owner = id user để chỉ lấy key của user đó; bỏ trống = tất cả (admin). */
+  list(owner?: number | null): ApiKeyRow[] {
+    if (owner != null) return getDb().prepare(`SELECT ${KEY_COLS} FROM api_keys WHERE created_by = ? ORDER BY id`).all(owner) as ApiKeyRow[];
     return getDb().prepare(`SELECT ${KEY_COLS} FROM api_keys ORDER BY id`).all() as ApiKeyRow[];
   },
   get(id: number): ApiKeyRow | undefined {
@@ -153,10 +157,10 @@ export const keysRepo = {
 };
 
 export const connectionsRepo = {
-  list(): ConnectionRow[] {
-    return getDb()
-      .prepare("SELECT id,auth_type,account_email,name,tenant_id,client_id,status,last_error,last_checked_at FROM connections ORDER BY id")
-      .all() as ConnectionRow[];
+  list(owner?: number | null): ConnectionRow[] {
+    const cols = "id,owner_id,auth_type,account_email,name,tenant_id,client_id,status,last_error,last_checked_at";
+    if (owner != null) return getDb().prepare(`SELECT ${cols} FROM connections WHERE owner_id = ? ORDER BY id`).all(owner) as ConnectionRow[];
+    return getDb().prepare(`SELECT ${cols} FROM connections ORDER BY id`).all() as ConnectionRow[];
   },
   credentials(id: number): SpCredentials {
     const r = getDb().prepare("SELECT tenant_id, client_id, client_secret_enc FROM connections WHERE id = ?").get(id) as {
@@ -166,10 +170,10 @@ export const connectionsRepo = {
     };
     return { tenantId: r.tenant_id, clientId: r.client_id, clientSecret: decrypt(r.client_secret_enc) };
   },
-  create(input: { name: string; tenantId: string; clientId: string; clientSecret: string }): number {
+  create(input: { name: string; tenantId: string; clientId: string; clientSecret: string }, ownerId: number): number {
     const info = getDb()
-      .prepare("INSERT INTO connections (name, tenant_id, client_id, client_secret_enc) VALUES (?, ?, ?, ?)")
-      .run(input.name.trim(), input.tenantId.trim(), input.clientId.trim(), encrypt(input.clientSecret.trim()));
+      .prepare("INSERT INTO connections (name, tenant_id, client_id, client_secret_enc, owner_id) VALUES (?, ?, ?, ?, ?)")
+      .run(input.name.trim(), input.tenantId.trim(), input.clientId.trim(), encrypt(input.clientSecret.trim()), ownerId);
     return Number(info.lastInsertRowid);
   },
   remove(id: number) {

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireUser } from "@/lib/auth";
+import { requireOwner, scopeOf } from "@/lib/owner";
 import { siteSummaries } from "@/lib/sites";
 import { cnyPerUsd } from "@/lib/costs";
 import { fmtUsd } from "@/lib/format";
@@ -10,8 +10,8 @@ import { RateNote } from "@/components/CostCells";
 import { SitePrice } from "@/components/SitePrice";
 
 export default async function SitePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ p?: string }> }) {
-  const user = await requireUser();
   const id = Number((await params).id);
+  const user = await requireOwner("sites", id);
   const filter = parseFilter((await searchParams).p);
   const tag = filter === "all" ? "" : ` ${filterLabel(filter)}`;
   const site = siteSummaries().find((s) => s.id === id);
@@ -33,7 +33,7 @@ export default async function SitePage({ params, searchParams }: { params: Promi
             giá <SitePrice gpt={site.price_cny} claude={site.price_claude_cny} filter="all" /> / 1 $ · {site.activeKeys}/{site.keys.length} key hoạt động
           </p>
         </div>
-        {user.role === "admin" && <Link className="btn" href={`/sites/${id}/edit`}>Sửa</Link>}
+        {<Link className="btn" href={`/sites/${id}/edit`}>Sửa</Link>}
       </div>
 
       <ProviderTabs base={`/sites/${id}`} current={filter} counts={counts} />

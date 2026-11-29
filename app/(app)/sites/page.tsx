@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
+import { scopeOf } from "@/lib/owner";
 import { siteSummaries } from "@/lib/sites";
 import { cnyPerUsd } from "@/lib/costs";
 import { fmtUsd } from "@/lib/format";
@@ -11,7 +12,7 @@ export default async function SitesPage({ searchParams }: { searchParams: Promis
   const user = await requireUser();
   const filter = parseFilter((await searchParams).p);
   const tag = filter === "all" ? "" : ` ${filterLabel(filter)}`;
-  const sites = siteSummaries().filter((s) => filter === "all" || s.keys.some((k) => k.provider === filter));
+  const sites = siteSummaries(scopeOf(user)).filter((s) => filter === "all" || s.keys.some((k) => k.provider === filter));
   const sum = (f: (s: (typeof sites)[number]) => number | null) => sites.reduce((a, s) => a + (f(s) || 0), 0);
 
   return (
@@ -21,7 +22,7 @@ export default async function SitesPage({ searchParams }: { searchParams: Promis
           <h1>Website</h1>
           <p className="sub">Mỗi bàn chạy key nào, chi tiêu bao nhiêu và thực nhận bao nhiêu</p>
         </div>
-        {user.role === "admin" && <Link className="btn primary" href="/sites/new">Thêm website</Link>}
+        {<Link className="btn primary" href="/sites/new">Thêm website</Link>}
       </div>
 
       <ProviderTabs base="/sites" current={filter} />
@@ -33,7 +34,7 @@ export default async function SitesPage({ searchParams }: { searchParams: Promis
       </div>
 
       {sites.length === 0 ? (
-        <div className="card muted">Chưa có website nào. {user.role === "admin" && <Link href="/sites/new" style={{ color: "var(--accent)" }}>Thêm website đầu tiên</Link>}</div>
+        <div className="card muted">Chưa có website nào. {<Link href="/sites/new" style={{ color: "var(--accent)" }}>Thêm website đầu tiên</Link>}</div>
       ) : (
         <div className="table"><div className="table-scroll">
           <table>

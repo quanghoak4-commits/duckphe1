@@ -58,6 +58,18 @@ export async function createAiResource(
 }
 
 /** Chỉ dùng GPT từ bản 5.6 trở lên (gpt-5.6, gpt-6, gpt-6.1, gpt-6.2...). */
+/** Tạo nhanh 1 resource: tự chọn subscription, tự tạo resource group, tên random. Chỉ cần region. */
+export async function quickCreateResource(token: string, location: string): Promise<string> {
+  if (!REGIONS.includes(location)) throw new AzureError("Chỉ hỗ trợ East US 2 và Sweden Central.");
+  const subs = (await listSubscriptions(token)).filter((s) => !s.state || s.state === "Enabled");
+  if (!subs.length) throw new AzureError("Tài khoản không có subscription nào đang hoạt động.");
+  const subscriptionId = subs[0].subscriptionId;
+  const rand = Math.random().toString(36).slice(2, 8);
+  const name = `ai-${location === "eastus2" ? "eus2" : "swc"}-${rand}`;
+  const resourceGroup = `rg-${name}`;
+  return createAiResource(token, { subscriptionId, resourceGroup, newResourceGroup: true, location, name });
+}
+
 export const MIN_GPT_VERSION = 5.6;
 export function isAllowedGpt(name: string): boolean {
   const m = name.match(/^gpt-(\d+(?:\.\d+)?)(?:-|$)/);

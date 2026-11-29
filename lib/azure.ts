@@ -11,7 +11,7 @@ import { netFetch, proxyForToken } from "./net";
 export const LOGIN_URL = process.env.AZURE_LOGIN_URL || "https://login.microsoftonline.com";
 
 export class AzureError extends Error {
-  constructor(message: string, public status?: number) {
+  constructor(message: string, public status?: number, public code?: string) {
     super(message);
   }
 }

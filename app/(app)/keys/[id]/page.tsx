@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireUser } from "@/lib/auth";
+import { requireOwner, scopeOf } from "@/lib/owner";
 import { keysRepo } from "@/lib/repo";
 import { fmtTime, fmtUsd } from "@/lib/format";
 import { keyCosts, emptyCost } from "@/lib/costs";
@@ -10,12 +10,12 @@ import { ProviderPill, Status } from "@/components/Badges";
 import RevealKey from "./RevealKey";
 
 export default async function KeyPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requireUser();
   const id = Number((await params).id);
+  const user = await requireOwner("api_keys", id);
   const k = keysRepo.get(id);
   if (!k) notFound();
   const deps = keysRepo.deployments(id);
-  const isAdmin = user.role === "admin";
+  const isAdmin = !!user; // chủ key hoặc admin (đã kiểm tra ở requireOwner)
   const cost = keyCosts().get(id) || emptyCost();
 
   return (

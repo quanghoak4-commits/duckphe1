@@ -21,8 +21,8 @@ const LOGIN = LOGIN_URL;
 const ARM_SCOPE = "https://management.azure.com/user_impersonation offline_access openid profile";
 const GRAPH = process.env.AZURE_GRAPH_URL || "https://graph.microsoft.com";
 
-type Pending = { deviceCode: string; interval: number; expiresAt: number; proxy: string | null };
-type PendingWeb = { verifier: string; expiresAt: number; proxy: string | null; redirectUri: string };
+type Pending = { deviceCode: string; interval: number; expiresAt: number; proxy: string | null; ownerId: number };
+type PendingWeb = { verifier: string; expiresAt: number; proxy: string | null; redirectUri: string; ownerId: number };
 const g = globalThis as unknown as { __akmPending?: Map<string, Pending>; __akmPendingWeb?: Map<string, PendingWeb> };
 const pending = (g.__akmPending ??= new Map());
 const pendingWeb = (g.__akmPendingWeb ??= new Map());
@@ -108,13 +108,13 @@ export async function createWebApp(connectionId: number, redirectUri: string): P
 }
 
 /** Bước 1 của cách chuyển hướng: tạo URL đăng nhập Microsoft. */
-export function startWebLogin(redirectUri: string, proxy: string | null): string {
+export function startWebLogin(redirectUri: string, proxy: string | null, ownerId: number): string {
   const app = getWebApp();
   if (!app) throw new AzureError("Chưa có app đăng nhập.");
   const state = crypto.randomBytes(16).toString("hex");
   const verifier = crypto.randomBytes(32).toString("base64url");
   const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
-  pendingWeb.set(state, { verifier, expiresAt: Date.now() + 15 * 60_000, proxy, redirectUri });
+  pendingWeb.set(state, { verifier, expiresAt: Date.now() + 15 * 60_000, proxy, redirectUri, ownerId });
   const q = new URLSearchParams({
     client_id: app.clientId,
     response_type: "code",
@@ -130,10 +130,10 @@ export function startWebLogin(redirectUri: string, proxy: string | null): string
 }
 
 /** Bước 2: Microsoft chuyển về kèm code → đổi lấy token và lưu tài khoản. */
-export async function finishWebLogin(state: string, code: string): Promise<{ email: string; connectionId: number }> {
+export async function finishWebLogin(state: string, code: string, userId: number): Promise<{ email: string; connectionId: number }> {
   const p = pendingWeb.get(state);
   pendingWeb.delete(state);
-  if (!p || Date.now() > p.expiresAt) throw new AzureError("Phiên đăng nhập đã hết hạn, hãy bấm đăng nhập lại.");
+  if (!p || Date.now() > p.expiresAt || p.ownerId !== userId) throw new AzureError("Phiên đăng nhập đã hết hạn, hãy bấm đăng nhập lại.");
   const app = getWebApp();
   if (!app) throw new AzureError("Chưa có app đăng nhập.");
   const r = await post(
@@ -142,23 +142,47 @@ export async function finishWebLogin(state: string, code: string): Promise<{ ema
     p.proxy,
   );
   if (!r.ok) throw new AzureError(r.json.error_description?.split("\n")[0] || r.json.error || "Đăng nhập thất bại", r.status);
-  return saveLogin(r.json, app.clientId, app.secret, p.proxy);
+  return saveLogin(r.json, app.clientId, app.secret, p.proxy, p.ownerId);
+}
+
+// ───── Đăng nhập ngầm bằng email + mật khẩu (ROPC) ─────
+/**
+ * Đăng nhập trực tiếp bằng email + mật khẩu (không chuyển trang, không mã).
+ * Chỉ chạy khi tài khoản KHÔNG bật xác minh 2 bước. Nếu bị chặn, trả lỗi để web chuyển sang cách khác.
+ * Dùng client công khai của Azure CLI (ROPC chỉ cho phép public client).
+ */
+export async function passwordLogin(email: string, password: string, proxy: string | null, ownerId: number): Promise<{ email: string; connectionId: number }> {
+  const r = await post(
+    `${LOGIN}/organizations/oauth2/v2.0/token`,
+    { grant_type: "password", client_id: CLI_CLIENT_ID, username: email, password, scope: ARM_SCOPE },
+    proxy,
+  );
+  if (!r.ok) {
+    const err = String(r.json.error_description || r.json.error || "");
+    if (/AADSTS50076|AADSTS50079|AADSTS50158|interaction_required/.test(err))
+      throw new AzureError("Tài khoản này bật xác minh 2 bước (2FA) nên không đăng nhập ngầm được. Hãy dùng cách đăng nhập chuyển trang.", 401, "mfa");
+    if (/AADSTS50126/.test(err)) throw new AzureError("Sai email hoặc mật khẩu.", 401);
+    if (/AADSTS50034/.test(err)) throw new AzureError("Không tìm thấy tài khoản này.", 401);
+    if (/AADSTS700016|AADSTS65001/.test(err)) throw new AzureError("Tài khoản chặn ứng dụng đăng nhập dòng lệnh. Hãy dùng cách chuyển trang.", 401, "mfa");
+    throw new AzureError(err.split("\n")[0] || "Đăng nhập thất bại", r.status);
+  }
+  return saveLogin(r.json, CLI_CLIENT_ID, "", proxy, ownerId);
 }
 
 // ───── Cách mã thiết bị ─────
-export async function startDeviceLogin(proxy: string | null = null) {
+export async function startDeviceLogin(proxy: string | null, ownerId: number) {
   const r = await post(`${LOGIN}/organizations/oauth2/v2.0/devicecode`, { client_id: CLI_CLIENT_ID, scope: ARM_SCOPE }, proxy);
   if (!r.ok) throw new AzureError(r.json.error_description || "Không bắt đầu được đăng nhập Microsoft", r.status);
   const id = crypto.randomBytes(16).toString("hex");
-  pending.set(id, { deviceCode: r.json.device_code, interval: r.json.interval || 5, expiresAt: Date.now() + (r.json.expires_in || 900) * 1000, proxy });
+  pending.set(id, { deviceCode: r.json.device_code, interval: r.json.interval || 5, expiresAt: Date.now() + (r.json.expires_in || 900) * 1000, proxy, ownerId });
   return { id, userCode: r.json.user_code as string, verificationUri: r.json.verification_uri as string, interval: (r.json.interval || 5) as number };
 }
 
 export type PollResult = { state: "pending" } | { state: "expired" } | { state: "error"; error: string } | { state: "done"; email: string; connectionId: number };
 
-export async function pollDeviceLogin(id: string): Promise<PollResult> {
+export async function pollDeviceLogin(id: string, userId: number): Promise<PollResult> {
   const p = pending.get(id);
-  if (!p || Date.now() > p.expiresAt) {
+  if (!p || Date.now() > p.expiresAt || p.ownerId !== userId) {
     pending.delete(id);
     return { state: "expired" };
   }
@@ -175,11 +199,11 @@ export async function pollDeviceLogin(id: string): Promise<PollResult> {
     return { state: "error", error: r.json.error_description || err || "Đăng nhập thất bại" };
   }
   pending.delete(id);
-  return { state: "done", ...saveLogin(r.json, CLI_CLIENT_ID, "", p.proxy) };
+  return { state: "done", ...saveLogin(r.json, CLI_CLIENT_ID, "", p.proxy, p.ownerId) };
 }
 
 // ───── Lưu tài khoản ─────
-function saveLogin(tok: Record<string, any>, clientId: string, secret: string, proxy: string | null) {
+function saveLogin(tok: Record<string, any>, clientId: string, secret: string, proxy: string | null, ownerId: number) {
   const claims = decodeJwt(tok.id_token || tok.access_token);
   const email: string = claims.preferred_username || claims.upn || claims.email || "Tài khoản Microsoft";
   const tenantId: string = claims.tid || decodeJwt(tok.access_token).tid || "organizations";
@@ -189,14 +213,14 @@ function saveLogin(tok: Record<string, any>, clientId: string, secret: string, p
   let connectionId: number;
   if (existing) {
     db.prepare(
-      "UPDATE connections SET client_id = ?, client_secret_enc = ?, refresh_token_enc = ?, proxy_enc = COALESCE(?, proxy_enc), status = 'ok', last_error = NULL, last_checked_at = datetime('now') WHERE id = ?",
-    ).run(clientId, encrypt(secret), encrypt(tok.refresh_token), proxy ? encrypt(proxy) : null, existing.id);
+      "UPDATE connections SET client_id = ?, client_secret_enc = ?, refresh_token_enc = ?, proxy_enc = COALESCE(?, proxy_enc), owner_id = COALESCE(owner_id, ?), status = 'ok', last_error = NULL, last_checked_at = datetime('now') WHERE id = ?",
+    ).run(clientId, encrypt(secret), encrypt(tok.refresh_token), proxy ? encrypt(proxy) : null, ownerId, existing.id);
     connectionId = existing.id;
   } else {
     connectionId = Number(
       db.prepare(
-        "INSERT INTO connections (name, tenant_id, client_id, client_secret_enc, auth_type, refresh_token_enc, account_email, proxy_enc, status, last_checked_at) VALUES (?, ?, ?, ?, 'user', ?, ?, ?, 'ok', datetime('now'))",
-      ).run(email, tenantId, clientId, encrypt(secret), encrypt(tok.refresh_token), email, proxy ? encrypt(proxy) : null).lastInsertRowid,
+        "INSERT INTO connections (name, tenant_id, client_id, client_secret_enc, auth_type, refresh_token_enc, account_email, proxy_enc, owner_id, status, last_checked_at) VALUES (?, ?, ?, ?, 'user', ?, ?, ?, ?, 'ok', datetime('now'))",
+      ).run(email, tenantId, clientId, encrypt(secret), encrypt(tok.refresh_token), email, proxy ? encrypt(proxy) : null, ownerId).lastInsertRowid,
     );
   }
   tokenCache.delete(connectionId);

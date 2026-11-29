@@ -1,14 +1,14 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireOwner, scopeOf } from "@/lib/owner";
 import { connectionsRepo } from "@/lib/repo";
 import { tokenForConnection } from "@/lib/azureAuth";
 import { listSubscriptions, listResourceGroups, REGIONS } from "@/lib/azureManage";
 import CreateResourceForm from "./CreateResourceForm";
 
 export default async function CreateResourcePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ s?: string }> }) {
-  await requireAdmin();
   const id = Number((await params).id);
+  await requireOwner("connections", id);
   const conn = connectionsRepo.list().find((c) => c.id === id);
   if (!conn) notFound();
   let error: string | null = null;

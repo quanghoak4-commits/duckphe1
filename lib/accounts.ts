@@ -7,10 +7,10 @@ import { listCognitiveAccounts, listArmDeployments, listAccountKeys, pickEndpoin
 
 export type AccountSummary = ConnectionRow & { keyCount: number; activeKeys: number; cost: CostStat };
 
-export function accountSummaries(): AccountSummary[] {
+export function accountSummaries(owner?: number | null): AccountSummary[] {
   const keys = keysRepo.list();
   const costs = keyCosts();
-  return connectionsRepo.list().map((c) => {
+  return connectionsRepo.list(owner).map((c) => {
     const ks = keys.filter((k) => k.connection_id === c.id);
     return {
       ...c,
@@ -30,6 +30,8 @@ export function renameConnection(id: number, name: string) {
  * Mỗi resource tạo 1 key GPT và/hoặc 1 key Claude tuỳ theo model đang triển khai.
  */
 export async function importKeysFromAccount(connectionId: number, userId: number, onlyResourceId?: string) {
+  // Key thuộc về chủ tài khoản Azure, kể cả khi admin bấm nhập hộ.
+  const owner = (getDb().prepare("SELECT owner_id FROM connections WHERE id = ?").get(connectionId) as { owner_id: number | null } | undefined)?.owner_id ?? userId;
   const token = await tokenForConnection(connectionId);
   const accounts = (await listCognitiveAccounts(token)).filter((a) => !onlyResourceId || a.id.toLowerCase() === onlyResourceId.toLowerCase());
   const existing = keysRepo.list();
@@ -60,7 +62,7 @@ export async function importKeysFromAccount(connectionId: number, userId: number
     for (const p of todo) {
       const id = keysRepo.create(
         { provider: p, label: `${acc.name}${providers.length > 1 ? (p === "claude" ? " (Claude)" : " (GPT)") : ""}`, endpoint: pickEndpoint(acc, p)!, apiKey },
-        userId,
+        owner,
       );
       added.push(id);
     }

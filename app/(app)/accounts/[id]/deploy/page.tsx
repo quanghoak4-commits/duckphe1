@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireOwner, scopeOf } from "@/lib/owner";
 import { connectionsRepo } from "@/lib/repo";
 import { tokenForConnection } from "@/lib/azureAuth";
 import { listCognitiveAccounts, type ArmAccount } from "@/lib/azure";
@@ -8,8 +8,8 @@ import { listAvailableModels, type AvailableModel } from "@/lib/azureManage";
 import DeployForm from "./DeployForm";
 
 export default async function DeployPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ r?: string; created?: string }> }) {
-  await requireAdmin();
   const id = Number((await params).id);
+  await requireOwner("connections", id);
   const sp = await searchParams;
   const conn = connectionsRepo.list().find((c) => c.id === id);
   if (!conn) notFound();

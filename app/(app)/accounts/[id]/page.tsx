@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireOwner, scopeOf } from "@/lib/owner";
 import { accountSummaries } from "@/lib/accounts";
 import { keysRepo } from "@/lib/repo";
 import { keyCosts, emptyCost } from "@/lib/costs";
@@ -10,12 +10,13 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { ProviderPill, Status } from "@/components/Badges";
 import ImportKeys from "./ImportKeys";
 import ProxyForm from "./ProxyForm";
+import QuickCreate from "./QuickCreate";
 import { connectionProxy } from "@/lib/azureAuth";
 import { maskProxy } from "@/lib/net";
 
 export default async function AccountPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireAdmin();
   const id = Number((await params).id);
+  await requireOwner("connections", id);
   const a = accountSummaries().find((x) => x.id === id);
   if (!a) notFound();
   const keys = keysRepo.list().filter((k) => k.connection_id === id);
@@ -34,11 +35,12 @@ export default async function AccountPage({ params }: { params: Promise<{ id: st
         </div>
         <div className="row">
           <form action={refreshAccountAction.bind(null, id)}><SubmitButton className="" pendingText="Đang cập nhật...">Cập nhật</SubmitButton></form>
-          <Link className="btn" href={`/accounts/${id}/create`}>Tạo resource</Link>
+          <Link className="btn" href={`/accounts/${id}/create`}>Tạo resource (nâng cao)</Link>
           <Link className="btn primary" href={`/accounts/${id}/deploy`}>Triển khai model</Link>
         </div>
       </div>
       {a.last_error && <div className="alert error">{a.last_error}</div>}
+      <QuickCreate id={id} />
       <div className="card" style={{ marginBottom: 20 }}>
         <ProxyForm id={id} current={maskProxy(connectionProxy(id))} />
       </div>
