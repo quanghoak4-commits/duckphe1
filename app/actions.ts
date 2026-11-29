@@ -478,7 +478,8 @@ export async function deployPresetAction(connectionId: number, accountId: string
     await refreshKeys([...new Set([...imp.added, ...ids])]);
     revalidatePath("/");
     revalidatePath(`/accounts/${connectionId}`);
-    return { ok: `Đã triển khai ${r.deployed.length} model.`, deployed: r.deployed, skipped: r.skipped };
+    const shrunkMsg = r.shrunk && r.shrunk.length ? ` Đã kéo ${r.shrunk.length} model cũ cùng loại về 1k TPM để nhường quota.` : "";
+    return { ok: `Đã triển khai ${r.deployed.length} model.${shrunkMsg}`, deployed: r.deployed, skipped: r.skipped };
   } catch (e) {
     return { error: (e as Error).message };
   }

@@ -193,7 +193,44 @@ function matchModel(models: AvailableModel[], p: Preset): AvailableModel | undef
   return models.find((m) => m.provider === "gpt" && (norm(m.name).includes(want) || norm(`${m.name}${m.version}`).includes(want)));
 }
 
-export type PresetResult = { deployed: string[]; skipped: { label: string; reason: string }[] };
+/**
+ * Kéo mọi deployment CŨ cùng loại model (bất kể region/resource trong tài khoản) về mức thấp nhất (capacity 1 = 1k TPM),
+ * để giải phóng quota trước khi triển khai model mới ở TPM tối đa.
+ * targets: danh sách tên model (vd "gpt-5.6-sol") sắp triển khai.
+ */
+export async function shrinkOldDeployments(
+  token: string,
+  targets: { model: string; sku: string }[],
+): Promise<string[]> {
+  const { listCognitiveAccounts, listArmDeployments } = await import("./azure");
+  const wantModels = new Set(targets.map((t) => t.model.toLowerCase()));
+  const shrunk: string[] = [];
+  let accounts: Awaited<ReturnType<typeof listCognitiveAccounts>> = [];
+  try { accounts = await listCognitiveAccounts(token); } catch { return shrunk; }
+  for (const acc of accounts) {
+    let deps: Awaited<ReturnType<typeof listArmDeployments>> = [];
+    try { deps = await listArmDeployments(token, acc.id); } catch { continue; }
+    for (const d of deps) {
+      if (!d.model || !wantModels.has(d.model.toLowerCase())) continue;
+      const cap = d.tpm != null ? Math.round(d.tpm / 1000) : 0;
+      if (cap <= 1) continue; // đã ở mức thấp nhất
+      try {
+        await deployModel(token, acc.id, {
+          deploymentName: d.name,
+          format: "OpenAI",
+          model: d.model,
+          version: d.modelVersion || "",
+          sku: d.sku || "GlobalStandard",
+          capacity: 1,
+        });
+        shrunk.push(`${acc.name}/${d.name}`);
+      } catch { /* kéo không được thì bỏ qua, vẫn thử triển khai model mới */ }
+    }
+  }
+  return shrunk;
+}
+
+export type PresetResult = { deployed: string[]; skipped: { label: string; reason: string }[]; shrunk?: string[] };
 
 /** Triển khai cả bộ model của region vào 1 resource. Model nào Azure không có thì bỏ qua và ghi lại. */
 export async function deployPreset(token: string, accountId: string, location: string): Promise<PresetResult> {
@@ -203,19 +240,26 @@ export async function deployPreset(token: string, accountId: string, location: s
   const models = await listAvailableModels(token, sub, location);
   const deployed: string[] = [];
   const skipped: { label: string; reason: string }[] = [];
+
+  // Khớp trước các model sắp triển khai để biết tên model + sku.
+  const plan: { p: Preset; m: AvailableModel; sku: { name: string; defaultCapacity: number; maxCapacity: number } }[] = [];
   for (const p of preset) {
     const m = matchModel(models, p);
-    if (!m) {
-      skipped.push({ label: p.label, reason: "Azure không có model này trong region" });
-      continue;
-    }
+    if (!m) { skipped.push({ label: p.label, reason: "Azure không có model này trong region" }); continue; }
     const sku = m.skus.find((s) => /GlobalStandard/i.test(s.name)) || m.skus.find((s) => /Standard/i.test(s.name)) || m.skus[0];
+    plan.push({ p, m, sku });
+  }
+
+  // Giải phóng quota: kéo mọi model cũ cùng loại (mọi region/resource) về 1k trước khi triển khai.
+  const shrunk = await shrinkOldDeployments(token, plan.map((x) => ({ model: x.m.name, sku: x.sku.name })));
+
+  for (const { p, m, sku } of plan) {
     // Lúc tạo model: kéo max TPM luôn (thiếu quota thì tự hạ). Sau này tier lên thì KHÔNG tự kéo, phải bấm nút.
     const r = await deployMaxTpm(token, accountId, { deploymentName: p.deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, maxCapacity: sku.maxCapacity, defaultCapacity: sku.defaultCapacity, location });
     if (r.ok) deployed.push(`${p.label} → ${m.name} ${m.version} (TPM ${r.capacity! * 1000})`);
     else skipped.push({ label: p.label, reason: r.error!.slice(0, 140) });
   }
-  return { deployed, skipped };
+  return { deployed, skipped, shrunk };
 }
 
 /** Deploy 1 model ở TPM tối đa; thiếu quota thì hạ dần. capacity tính theo đơn vị 1.000 TPM. */
