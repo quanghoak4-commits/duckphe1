@@ -13,6 +13,7 @@ import { listSubscriptions, getQuotaTier, tierLabel } from "@/lib/azureManage";
 import ImportKeys from "./ImportKeys";
 import ProxyForm from "./ProxyForm";
 import QuickCreate from "./QuickCreate";
+import DeleteAllButtons from "./DeleteAllButtons";
 import { connectionProxy } from "@/lib/azureAuth";
 import { maskProxy } from "@/lib/net";
 
@@ -84,6 +85,8 @@ export default async function AccountPage({ params }: { params: Promise<{ id: st
           </table>
         </div></div>
       )}
+
+      {keys.length > 0 && <DeleteAllButtons connectionId={id} count={keys.length} />}
 
       <h2>Quản lý</h2>
       <div className="card">

@@ -14,6 +14,6 @@ export default function RemoveFromWebBtn({ id, name }: { id: number; name: strin
     router.push("/");
   };
   return (
-    <button type="button" className="danger" disabled={busy} onClick={del}>{busy ? "Đang gỡ..." : "Gỡ khỏi web"}</button>
+    <button type="button" className="ghost danger" disabled={busy} onClick={del}>{busy ? "Đang xoá..." : "Xoá khỏi web"}</button>
   );
 }

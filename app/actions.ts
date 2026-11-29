@@ -556,6 +556,39 @@ export async function deleteResourceAction(connectionId: number, accountId: stri
   }
 }
 
+/** Xoá tất cả resource/key của 1 tài khoản. mode: "web" = chỉ gỡ khỏi web; "azure" = xoá trên Azure; "both" = cả hai. */
+export async function deleteAllAction(connectionId: number, mode: "web" | "azure" | "both"): Promise<{ ok?: string; error?: string }> {
+  const user = await requireOwner("connections", connectionId);
+  const keys = keysRepo.list().filter((k) => k.connection_id === connectionId);
+  if (!keys.length) return { ok: "Tài khoản này chưa có key nào." };
+  try {
+    if (mode === "web") {
+      for (const k of keys) keysRepo.remove(k.id);
+      audit(user.id, "keys.delete_all_web", `${connectionId}: ${keys.length}`);
+      revalidatePath(`/accounts/${connectionId}`);
+      revalidatePath("/");
+      return { ok: `Đã gỡ ${keys.length} key khỏi website (Azure giữ nguyên).` };
+    }
+    // azure / both: xoá resource thật trên Azure rồi gỡ key local.
+    const token = await tokenForConnection(connectionId);
+    const resourceIds = [...new Set(keys.map((k) => k.resource_id).filter(Boolean) as string[])];
+    const fails: string[] = [];
+    let done = 0;
+    for (const rid of resourceIds) {
+      try { await deleteResource(token, rid); done++; }
+      catch (e) { fails.push(`${rid.split("/").pop()}: ${(e as Error).message.slice(0, 60)}`); }
+    }
+    for (const k of keys) keysRepo.remove(k.id); // both và azure đều gỡ key local (key đã chết)
+    audit(user.id, "keys.delete_all_azure", `${connectionId}: ${done}/${resourceIds.length}`);
+    revalidatePath(`/accounts/${connectionId}`);
+    revalidatePath("/");
+    const base = `Đã xoá ${done}/${resourceIds.length} resource trên Azure và gỡ ${keys.length} key khỏi website.`;
+    return fails.length ? { ok: `${base} Lỗi: ${fails.join("; ")}` } : { ok: base };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 // ───── Bot Telegram ─────
 export type BotState = { error?: string; ok?: string; code?: string };
 

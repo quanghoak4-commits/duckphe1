@@ -18,7 +18,7 @@ export default function DeleteResourceBtn({ connectionId, accountId, name }: { c
   };
   return (
     <div className="row" style={{ gap: 8, alignItems: "center" }}>
-      <button type="button" className="danger" disabled={busy} onClick={del}>{busy ? "Đang xoá..." : "Xoá resource"}</button>
+      <button type="button" className="danger" disabled={busy} onClick={del}>{busy ? "Đang xoá..." : "Xoá trên Azure"}</button>
       {err && <span className="small" style={{ color: "var(--err)" }}>{err}</span>}
     </div>
   );
