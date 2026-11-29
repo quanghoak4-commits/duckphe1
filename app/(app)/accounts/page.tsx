@@ -61,7 +61,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
                 <tr key={a.id} className="link">
                   <td>
                     <Link href={`/accounts/${a.id}`}>
-                      <div className="name">{a.name}</div>
+                      <div className="name">{a.name}{a.tier_upgraded_at && Date.now() - Date.parse(a.tier_upgraded_at + "Z") < 7 * 86400_000 && <span className="pill" style={{ fontSize: 11, fontWeight: 700, marginLeft: 8, padding: "2px 8px", background: "rgba(16,185,129,.14)", color: "var(--ok, #059669)" }}>🔼 Vừa lên {a.tier?.replace(/^T/, "Tier ")}</span>}</div>
                       <div className="muted small">{a.auth_type === "user" ? a.account_email : `Service principal · ${a.client_id.slice(0, 8)}…`}</div>
                     </Link>
                   </td>

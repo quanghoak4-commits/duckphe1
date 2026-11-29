@@ -130,6 +130,8 @@ const migrations: string[] = [
   `ALTER TABLE deployments ADD COLUMN created_at TEXT;`,
   // 10: lưu sẵn mức TPM tối đa của từng model để trang không phải gọi Azure lúc tải
   `ALTER TABLE deployments ADD COLUMN max_tpm INTEGER;`,
+  // 11: thời điểm tài khoản được nâng tier (để hiện thông báo nhỏ)
+  `ALTER TABLE connections ADD COLUMN tier_upgraded_at TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

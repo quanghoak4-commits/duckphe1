@@ -48,6 +48,7 @@ export type ConnectionRow = {
   owner_id: number | null;
   tier: string | null;
   tier_checked_at: string | null;
+  tier_upgraded_at: string | null;
   auth_type: string;
   account_email: string | null;
   name: string;
@@ -167,7 +168,7 @@ export const keysRepo = {
 
 export const connectionsRepo = {
   list(owner?: number | null): ConnectionRow[] {
-    const cols = "id,owner_id,tier,tier_checked_at,auth_type,account_email,name,tenant_id,client_id,status,last_error,last_checked_at";
+    const cols = "id,owner_id,tier,tier_checked_at,tier_upgraded_at,auth_type,account_email,name,tenant_id,client_id,status,last_error,last_checked_at";
     if (owner != null) return getDb().prepare(`SELECT ${cols} FROM connections WHERE owner_id = ? ORDER BY id`).all(owner) as ConnectionRow[];
     return getDb().prepare(`SELECT ${cols} FROM connections ORDER BY id`).all() as ConnectionRow[];
   },
@@ -189,7 +190,16 @@ export const connectionsRepo = {
     getDb().prepare("DELETE FROM connections WHERE id = ?").run(id);
   },
   setTier(id: number, tier: string | null) {
-    getDb().prepare("UPDATE connections SET tier = ?, tier_checked_at = datetime('now') WHERE id = ?").run(tier, id);
+    const db = getDb();
+    const num = (t: string | null | undefined) => { const m = (t || "").match(/(\d+)/); return m ? Number(m[1]) : null; };
+    const old = db.prepare("SELECT tier FROM connections WHERE id = ?").get(id) as { tier: string | null } | undefined;
+    const oldN = num(old?.tier), newN = num(tier);
+    // Chỉ coi là "lên tier" khi số tier tăng (vd T1 -> T3).
+    if (oldN != null && newN != null && newN > oldN) {
+      db.prepare("UPDATE connections SET tier = ?, tier_checked_at = datetime('now'), tier_upgraded_at = datetime('now') WHERE id = ?").run(tier, id);
+    } else {
+      db.prepare("UPDATE connections SET tier = ?, tier_checked_at = datetime('now') WHERE id = ?").run(tier, id);
+    }
   },
   setStatus(id: number, status: string, error: string | null) {
     getDb()
