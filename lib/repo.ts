@@ -38,6 +38,7 @@ export type DeploymentRow = {
   sku: string | null;
   tpm: number | null;
   rpm: number | null;
+  created_at: string | null;
   source: string;
 };
 
@@ -134,9 +135,9 @@ export const keysRepo = {
       if (d.deployments) {
         db.prepare("DELETE FROM deployments WHERE key_id = ?").run(id);
         const ins = db.prepare(
-          "INSERT INTO deployments (key_id, name, model, model_version, sku, tpm, rpm, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO deployments (key_id, name, model, model_version, sku, tpm, rpm, created_at, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         );
-        for (const x of d.deployments) ins.run(id, x.name, x.model ?? null, x.modelVersion ?? null, x.sku ?? null, x.tpm ?? null, x.rpm ?? null, x.source);
+        for (const x of d.deployments) ins.run(id, x.name, x.model ?? null, x.modelVersion ?? null, x.sku ?? null, x.tpm ?? null, x.rpm ?? null, x.createdAt ?? null, x.source);
       }
     })();
   },

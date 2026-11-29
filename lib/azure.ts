@@ -51,6 +51,7 @@ export type DetectedDeployment = {
   sku?: string | null;
   tpm?: number | null;
   rpm?: number | null;
+  createdAt?: string | null;
   source: "arm" | "dataplane" | "headers";
 };
 
@@ -293,9 +294,11 @@ export async function listArmDeployments(token: string, accountId: string): Prom
   type Raw = {
     name: string;
     sku?: { name?: string; capacity?: number };
+    systemData?: { createdAt?: string };
     properties?: {
       model?: { name?: string; version?: string };
       rateLimits?: { key: string; count: number; renewalPeriod: number }[];
+      createdAt?: string;
     };
   };
   const raws = await armList<Raw>(token, `${accountId}/deployments?api-version=2024-10-01`);
@@ -314,6 +317,7 @@ export async function listArmDeployments(token: string, accountId: string): Prom
       sku: d.sku?.name ?? null,
       tpm,
       rpm: perMinute("request"),
+      createdAt: d.systemData?.createdAt ?? d.properties?.createdAt ?? null,
       source: "arm" as const,
     };
   });

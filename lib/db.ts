@@ -126,6 +126,8 @@ const migrations: string[] = [
   ALTER TABLE connections ADD COLUMN tier TEXT;
   ALTER TABLE connections ADD COLUMN tier_checked_at TEXT;
   `,
+  // 9: ngày + giờ tạo của từng model (deployment), lấy từ Azure
+  `ALTER TABLE deployments ADD COLUMN created_at TEXT;`,
 ];
 
 function migrate(db: Database.Database) {
