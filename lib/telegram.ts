@@ -14,7 +14,8 @@ const API = process.env.TELEGRAM_API_URL || "https://api.telegram.org";
 // ───── Cấu hình (lưu trong app_settings) ─────
 export function getBotToken(): string | null {
   const enc = getSetting("telegram_token_enc", "");
-  if (!enc) return null;
+  // Token nhập trên web được ưu tiên; nếu chưa có thì dùng TELEGRAM_BOT_TOKEN trong .env.
+  if (!enc) return process.env.TELEGRAM_BOT_TOKEN?.trim() || null;
   try {
     return decrypt(enc);
   } catch {
