@@ -10,7 +10,7 @@ import { refreshAll, refreshKeys } from "@/lib/refresh";
 import { sitesRepo } from "@/lib/sites";
 import { setSetting } from "@/lib/costs";
 import { renameConnection, importKeysFromAccount } from "@/lib/accounts";
-import { createAiResource, deployModel, quickCreateResource, deployPreset, bumpDeploymentToMax } from "@/lib/azureManage";
+import { createAiResource, deployModel, quickCreateResource, deployPreset, bumpDeploymentToMax, deleteDeployment, deleteResource } from "@/lib/azureManage";
 import { tokenForConnection } from "@/lib/azureAuth";
 import { setAiSetting } from "@/lib/botAi";
 import { checkToken, setBotToken, newLinkCode, unlinkChat, linkedChats, notifyAll, costText } from "@/lib/telegram";
@@ -498,6 +498,37 @@ export async function bumpAllTpmAction(connectionId: number, accountId: string):
     audit(user.id, "azure.bump_all_tpm", `${accountId} ${done}/${deps.length}`);
     revalidatePath(`/accounts/${connectionId}/deploy`);
     return fails.length ? { ok: `Đã kéo ${done}/${deps.length} model lên max. Lỗi: ${fails.join("; ")}` } : { ok: `Đã kéo cả ${done} model lên max TPM.` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function deleteDeploymentAction(connectionId: number, accountId: string, deploymentName: string): Promise<{ ok?: string; error?: string }> {
+  const user = await requireOwner("connections", connectionId);
+  try {
+    const token = await tokenForConnection(connectionId);
+    await deleteDeployment(token, accountId, deploymentName);
+    audit(user.id, "azure.delete_deployment", `${accountId} ${deploymentName}`);
+    const ids = keysRepo.list().filter((k) => k.resource_id?.toLowerCase() === accountId.toLowerCase()).map((k) => k.id);
+    await refreshKeys(ids);
+    revalidatePath(`/accounts/${connectionId}/deploy`);
+    return { ok: `Đã xoá model ${deploymentName}.` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function deleteResourceAction(connectionId: number, accountId: string): Promise<{ ok?: string; error?: string }> {
+  const user = await requireOwner("connections", connectionId);
+  try {
+    const token = await tokenForConnection(connectionId);
+    await deleteResource(token, accountId);
+    // Xoá luôn các key của resource này trong web.
+    for (const k of keysRepo.list().filter((k) => k.resource_id?.toLowerCase() === accountId.toLowerCase())) keysRepo.remove(k.id);
+    audit(user.id, "azure.delete_resource", accountId);
+    revalidatePath(`/accounts/${connectionId}`);
+    revalidatePath(`/accounts/${connectionId}/deploy`);
+    return { ok: `Đã xoá resource.` };
   } catch (e) {
     return { error: (e as Error).message };
   }

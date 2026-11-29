@@ -138,6 +138,21 @@ export function tierLabel(name: string | null | undefined): string | null {
   return m ? `Tier ${m[1]}` : name;
 }
 
+/** Xoá 1 deployment (model) khỏi resource. */
+export async function deleteDeployment(token: string, accountId: string, deploymentName: string): Promise<void> {
+  await arm(token, `${accountId}/deployments/${encodeURIComponent(deploymentName)}?api-version=2024-10-01`, { method: "DELETE" });
+}
+
+/** Xoá cả resource (xoá hết deployment trước cho chắc). */
+export async function deleteResource(token: string, accountId: string): Promise<void> {
+  const { listArmDeployments } = await import("./azure");
+  try {
+    const deps = await listArmDeployments(token, accountId);
+    for (const d of deps) await deleteDeployment(token, accountId, d.name).catch(() => {});
+  } catch { /* vẫn thử xoá resource */ }
+  await arm(token, `${accountId}?api-version=${CS_API}`, { method: "DELETE" });
+}
+
 /** Bộ model dựng sẵn cho từng region. Mỗi mục: nhãn hiển thị + token để khớp với model Azure thật. */
 export type Preset = { label: string; deploymentName: string; version: string; codename: string };
 export const PRESETS: Record<string, Preset[]> = {
@@ -181,6 +196,7 @@ export async function deployPreset(token: string, accountId: string, location: s
       continue;
     }
     const sku = m.skus.find((s) => /GlobalStandard/i.test(s.name)) || m.skus.find((s) => /Standard/i.test(s.name)) || m.skus[0];
+    // Lúc tạo model: kéo max TPM luôn (thiếu quota thì tự hạ). Sau này tier lên thì KHÔNG tự kéo, phải bấm nút.
     const r = await deployMaxTpm(token, accountId, { deploymentName: p.deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, maxCapacity: sku.maxCapacity, defaultCapacity: sku.defaultCapacity });
     if (r.ok) deployed.push(`${p.label} → ${m.name} ${m.version} (TPM ${r.capacity! * 1000})`);
     else skipped.push({ label: p.label, reason: r.error!.slice(0, 140) });

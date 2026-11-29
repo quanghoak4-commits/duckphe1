@@ -8,6 +8,7 @@ import { listAvailableModels, type AvailableModel, PRESETS, getQuotaTier, tierLa
 import DeployForm from "./DeployForm";
 import PresetDeploy from "./PresetDeploy";
 import Deployments from "./Deployments";
+import DeleteResource from "./DeleteResource";
 
 export default async function DeployPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ r?: string; created?: string }> }) {
   const id = Number((await params).id);
@@ -21,6 +22,7 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
   let deps: DetectedDeployment[] = [];
   let selected: ArmAccount | undefined;
   let tier: string | null = null;
+  let nextTier: string | null = null;
   try {
     const token = await tokenForConnection(id);
     resources = (await listCognitiveAccounts(token)).filter((a) => a.kind === "AIServices" || a.kind === "OpenAI");
@@ -28,7 +30,9 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
     if (selected) {
       models = await listAvailableModels(token, selected.subscriptionId, selected.location);
       deps = await listArmDeployments(token, selected.id);
-      tier = tierLabel((await getQuotaTier(token, selected.subscriptionId)).tier);
+      const qt = await getQuotaTier(token, selected.subscriptionId);
+      tier = tierLabel(qt.tier);
+      nextTier = qt.nextTier && !/free/i.test(qt.tier || "") ? tierLabel(qt.nextTier) : null;
     }
   } catch (e) {
     error = (e as Error).message;
@@ -39,7 +43,12 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
       <p style={{ margin: "0 0 16px" }}><Link href={`/accounts/${id}`} className="muted">← {conn.name}</Link></p>
       <div className="page-head"><div><h1>Triển khai model</h1><p className="sub">Chọn resource, bấm triển khai sẵn cả bộ model của region. Key sẽ được tự thêm.</p></div></div>
       {sp.created && selected && <div className="alert ok">Đã tạo resource {selected.name}. Giờ chọn model để triển khai.</div>}
-      {selected && tier && <div className="card" style={{ marginBottom: 12 }}>Tier tài khoản (theo Azure): <strong>{tier}</strong> · Tier 1 = 250.000 TPM/model cho GPT 5.6–6.2 (GlobalStandard).</div>}
+      {selected && tier && (
+        <div className="card" style={{ marginBottom: 12 }}>
+          Tier tài khoản (theo Azure): <strong>{tier}</strong> · Tier 1 = 250.000 TPM/model cho GPT 5.6–6.2 (GlobalStandard).
+          {nextTier && <div className="small" style={{ color: "var(--ok)", marginTop: 4 }}>Azure có thể nâng lên <strong>{nextTier}</strong>. Hệ thống không tự kéo — bấm "Kéo max TPM" để áp dụng quota mới.</div>}
+        </div>
+      )}
       {error && <div className="alert error">{error}</div>}
 
       <h2 style={{ marginTop: 0 }}>1. Resource</h2>
@@ -58,6 +67,7 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
 
       {selected && (
         <>
+          <div className="row" style={{ marginBottom: 12 }}><DeleteResource connectionId={id} accountId={selected.id} name={selected.name} /></div>
           {deps.length > 0 && <Deployments connectionId={id} accountId={selected.id} deps={deps.map((d) => ({ name: d.name, model: d.model ?? null, modelVersion: d.modelVersion ?? null, tpm: d.tpm ?? null }))} />}
           <h2>2. Model</h2>
           {PRESETS[selected.location] && <PresetDeploy connectionId={id} accountId={selected.id} location={selected.location} count={PRESETS[selected.location].length} />}

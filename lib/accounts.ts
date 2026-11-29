@@ -46,6 +46,8 @@ export async function importKeysFromAccount(connectionId: number, userId: number
     } catch {
       /* bỏ qua resource không đọc được */
     }
+    // Chỉ thêm key cho resource ĐÃ có model (bỏ resource trống).
+    if (!deps.length) continue;
     // Web chỉ còn GPT: chỉ thêm key GPT.
     const providers: Provider[] = ["gpt"];
     const todo = providers.filter((p) => {
