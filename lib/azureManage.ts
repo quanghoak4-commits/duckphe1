@@ -252,8 +252,16 @@ export async function deployPreset(token: string, accountId: string, location: s
     plan.push({ p, m, sku });
   }
 
-  // Giải phóng quota: kéo mọi model cũ cùng loại (mọi region/resource) về 1k trước khi triển khai.
-  const shrunk = await shrinkOldDeployments(token, plan.map((x) => ({ model: x.m.name, sku: x.sku.name })));
+  // Giải phóng quota: CHỈ kéo model cũ về 1k nếu quota của model đó đang thực sự bị dùng (current > 0).
+  // Model nào quota còn trống thì triển khai thẳng ở max, không đụng tới deployment cũ.
+  const usages = await getQuotaUsages(token, sub, location);
+  const needShrink = plan.filter((x) => {
+    const skuL = x.sku.name.toLowerCase().replace(/\s/g, "");
+    const mdl = x.m.name.toLowerCase();
+    const q = usages.find((u) => u.name.includes(skuL) && u.name.includes(mdl));
+    return q && q.current > 0; // quota model này đã bị dùng
+  });
+  const shrunk = needShrink.length ? await shrinkOldDeployments(token, needShrink.map((x) => ({ model: x.m.name, sku: x.sku.name }))) : [];
 
   for (const { p, m, sku } of plan) {
     // Lúc tạo model: kéo max TPM luôn (thiếu quota thì tự hạ). Sau này tier lên thì KHÔNG tự kéo, phải bấm nút.
