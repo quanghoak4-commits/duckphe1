@@ -9,8 +9,9 @@ type S =
   | { step: "code"; id: string; userCode: string; uri: string; interval: number }
   | { step: "done"; email: string };
 
-export default function MicrosoftLogin() {
+export default function MicrosoftLogin({ redirectMode }: { redirectMode: boolean }) {
   const [s, setS] = useState<S>({ step: "idle" });
+  const [proxy, setProxy] = useState("");
   const [copied, setCopied] = useState(false);
   const router = useRouter();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -29,10 +30,11 @@ export default function MicrosoftLogin() {
     return () => { stop = true; if (timer.current) clearTimeout(timer.current); };
   }, [s, router]);
 
-  const start = async () => {
+  const start = async (forceCode = false) => {
     setS({ step: "starting" });
-    const r = await startMicrosoftLoginAction();
+    const r = await startMicrosoftLoginAction(proxy, forceCode);
     if (!r.ok) return setS({ step: "idle", error: r.error });
+    if (r.mode === "redirect") { window.location.href = r.url; return; }
     setS({ step: "code", id: r.id, userCode: r.userCode, uri: r.verificationUri, interval: r.interval });
   };
 
@@ -54,9 +56,16 @@ export default function MicrosoftLogin() {
   return (
     <div>
       {s.step === "idle" && s.error && <div className="alert error">{s.error}</div>}
-      <button type="button" className="primary" onClick={start} disabled={s.step === "starting"}>
-        {s.step === "starting" ? "Đang mở..." : "+ Thêm tài khoản Azure"}
-      </button>
+      <div className="row" style={{ alignItems: "flex-end" }}>
+        <div style={{ flex: 1, maxWidth: 420 }}>
+          <label>Proxy cho tài khoản này (không bắt buộc)</label>
+          <input value={proxy} onChange={(e) => setProxy(e.target.value)} placeholder="http://user:pass@ip:port hoặc ip:port:user:pass" autoComplete="off" />
+        </div>
+        <button type="button" className="primary" onClick={() => start()} disabled={s.step === "starting"}>
+          {s.step === "starting" ? "Đang mở..." : redirectMode ? "Đăng nhập Microsoft" : "+ Thêm tài khoản Azure"}
+        </button>
+        {redirectMode && <button type="button" className="ghost" onClick={() => start(true)} disabled={s.step === "starting"}>Dùng mã thiết bị</button>}
+      </div>
     </div>
   );
 }

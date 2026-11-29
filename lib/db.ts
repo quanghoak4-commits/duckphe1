@@ -110,6 +110,8 @@ const migrations: string[] = [
   `,
   // 5: giá bàn tách riêng GPT và Claude (price_cny cũ = giá GPT)
   `ALTER TABLE sites ADD COLUMN price_claude_cny REAL;`,
+  // 6: proxy riêng cho từng tài khoản Azure (mã hoá)
+  `ALTER TABLE connections ADD COLUMN proxy_enc TEXT;`,
 ];
 
 function migrate(db: Database.Database) {

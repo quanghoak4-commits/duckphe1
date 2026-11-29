@@ -7,6 +7,7 @@
 
 // Có thể đổi qua biến môi trường (ví dụ Azure Trung Quốc, hoặc server giả lập khi test).
 const ARM = process.env.AZURE_ARM_URL || "https://management.azure.com";
+import { netFetch, proxyForToken } from "./net";
 export const LOGIN_URL = process.env.AZURE_LOGIN_URL || "https://login.microsoftonline.com";
 
 export class AzureError extends Error {
@@ -203,12 +204,12 @@ export async function getArmToken(c: SpCredentials): Promise<string> {
 export async function arm<T>(token: string, pathOrUrl: string, init: RequestInit = {}): Promise<T> {
   const url = pathOrUrl.startsWith("http") ? pathOrUrl : `${ARM}${pathOrUrl}`;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(url, {
+    const res = await netFetch(url, {
       ...init,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers || {}) },
       signal: AbortSignal.timeout(TIMEOUT),
       cache: "no-store",
-    });
+    }, proxyForToken(token));
     if (res.status === 429 && attempt < 2) {
       const wait = Number(res.headers.get("retry-after") || res.headers.get("x-ms-ratelimit-microsoft.costmanagement-entity-retry-after") || 5);
       await res.body?.cancel();

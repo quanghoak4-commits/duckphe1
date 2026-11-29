@@ -9,6 +9,9 @@ import { deleteConnectionAction, refreshAccountAction, renameConnectionAction } 
 import { SubmitButton } from "@/components/SubmitButton";
 import { ProviderPill, Status } from "@/components/Badges";
 import ImportKeys from "./ImportKeys";
+import ProxyForm from "./ProxyForm";
+import { connectionProxy } from "@/lib/azureAuth";
+import { maskProxy } from "@/lib/net";
 
 export default async function AccountPage({ params }: { params: Promise<{ id: string }> }) {
   await requireAdmin();
@@ -36,6 +39,9 @@ export default async function AccountPage({ params }: { params: Promise<{ id: st
         </div>
       </div>
       {a.last_error && <div className="alert error">{a.last_error}</div>}
+      <div className="card" style={{ marginBottom: 20 }}>
+        <ProxyForm id={id} current={maskProxy(connectionProxy(id))} />
+      </div>
 
       <div className="stats" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
         <div className="card stat"><div className="label">Key</div><div className="value">{a.activeKeys}<span className="faint" style={{ fontSize: 18 }}> / {a.keyCount}</span></div></div>

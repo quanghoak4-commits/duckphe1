@@ -1,46 +1,44 @@
 /**
  * Đăng nhập Azure bằng tài khoản Microsoft (cùng tài khoản dùng ở ai.azure.com / portal.azure.com).
- * Dùng "device code flow": web hiện 1 mã, người dùng mở microsoft.com/devicelogin, nhập mã và đăng nhập.
- * Server giữ refresh token (đã mã hoá) để tự lấy token mới, nên chỉ cần đăng nhập 1 lần.
+ *
+ * Hai cách:
+ *  1. Chuyển hướng (khuyên dùng): bấm "Đăng nhập" → trang Microsoft → quay về web. Cần 1 "app đăng nhập"
+ *     (Entra app registration) có redirect https://<domain>/api/azure/callback. Admin tạo tự động 1 lần trong Cài đặt.
+ *  2. Mã thiết bị (dự phòng): web hiện mã, nhập ở microsoft.com/devicelogin.
+ *
+ * Server giữ refresh token (đã mã hoá) và tự lấy token mới; mọi lệnh gọi của tài khoản đi qua proxy riêng nếu có.
  */
 import crypto from "node:crypto";
 import { getDb } from "./db";
 import { encrypt, decrypt } from "./crypto";
 import { getArmToken, AzureError, LOGIN_URL } from "./azure";
+import { getSetting, setSetting } from "./costs";
+import { netFetch, rememberTokenProxy } from "./net";
 
-// Mặc định dùng client ID công khai của Azure CLI (cũng là cách lệnh `az login` đăng nhập).
-// Có thể thay bằng app của riêng bạn qua biến AZURE_LOGIN_CLIENT_ID.
-const CLIENT_ID = process.env.AZURE_LOGIN_CLIENT_ID || "04b07795-8ddb-461a-bbee-02f9e1bf7b46";
+// Client công khai của Azure CLI (giống `az login`), dùng cho cách mã thiết bị.
+const CLI_CLIENT_ID = process.env.AZURE_LOGIN_CLIENT_ID || "04b07795-8ddb-461a-bbee-02f9e1bf7b46";
 const LOGIN = LOGIN_URL;
 const ARM_SCOPE = "https://management.azure.com/user_impersonation offline_access openid profile";
+const GRAPH = process.env.AZURE_GRAPH_URL || "https://graph.microsoft.com";
 
-type Pending = { deviceCode: string; interval: number; expiresAt: number; userCode: string; verificationUri: string };
-const g = globalThis as unknown as { __akmPending?: Map<string, Pending> };
+type Pending = { deviceCode: string; interval: number; expiresAt: number; proxy: string | null };
+type PendingWeb = { verifier: string; expiresAt: number; proxy: string | null; redirectUri: string };
+const g = globalThis as unknown as { __akmPending?: Map<string, Pending>; __akmPendingWeb?: Map<string, PendingWeb> };
 const pending = (g.__akmPending ??= new Map());
+const pendingWeb = (g.__akmPendingWeb ??= new Map());
 
-async function post(url: string, body: Record<string, string>) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(body),
-    signal: AbortSignal.timeout(20_000),
-    cache: "no-store",
-  });
+async function post(url: string, body: Record<string, string>, proxy: string | null = null) {
+  const res = await netFetch(
+    url,
+    {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(body).toString(),
+      signal: AbortSignal.timeout(20_000),
+    },
+    proxy,
+  );
   return { ok: res.ok, status: res.status, json: (await res.json().catch(() => ({}))) as Record<string, any> };
-}
-
-export async function startDeviceLogin() {
-  const r = await post(`${LOGIN}/organizations/oauth2/v2.0/devicecode`, { client_id: CLIENT_ID, scope: ARM_SCOPE });
-  if (!r.ok) throw new AzureError(r.json.error_description || "Không bắt đầu được đăng nhập Microsoft", r.status);
-  const id = crypto.randomBytes(16).toString("hex");
-  pending.set(id, {
-    deviceCode: r.json.device_code,
-    interval: r.json.interval || 5,
-    expiresAt: Date.now() + (r.json.expires_in || 900) * 1000,
-    userCode: r.json.user_code,
-    verificationUri: r.json.verification_uri,
-  });
-  return { id, userCode: r.json.user_code as string, verificationUri: r.json.verification_uri as string, interval: (r.json.interval || 5) as number };
 }
 
 function decodeJwt(token: string): Record<string, any> {
@@ -51,6 +49,111 @@ function decodeJwt(token: string): Record<string, any> {
   }
 }
 
+// ───── App đăng nhập (cho cách chuyển hướng) ─────
+export type WebApp = { clientId: string; secret: string };
+export function getWebApp(): WebApp | null {
+  if (process.env.AZURE_WEB_CLIENT_ID && process.env.AZURE_WEB_CLIENT_SECRET) {
+    return { clientId: process.env.AZURE_WEB_CLIENT_ID, secret: process.env.AZURE_WEB_CLIENT_SECRET };
+  }
+  const v = getSetting("azure_web_app", "");
+  if (!v) return null;
+  try {
+    const j = JSON.parse(v) as { clientId: string; secretEnc: string };
+    return { clientId: j.clientId, secret: decrypt(j.secretEnc) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tạo app đăng nhập trong Entra bằng tài khoản Microsoft đã kết nối (qua Microsoft Graph).
+ * App cho phép mọi tổ chức đăng nhập và chỉ xin quyền Azure Resource Manager (user_impersonation).
+ */
+export async function createWebApp(connectionId: number, redirectUri: string): Promise<string> {
+  const row = connRow(connectionId);
+  if (row.auth_type !== "user" || !row.refresh_token_enc) throw new AzureError("Cần 1 tài khoản đã đăng nhập bằng Microsoft.");
+  const proxy = row.proxy_enc ? decrypt(row.proxy_enc) : null;
+  const t = await post(
+    `${LOGIN}/${encodeURIComponent(row.tenant_id)}/oauth2/v2.0/token`,
+    { grant_type: "refresh_token", client_id: row.client_id, refresh_token: decrypt(row.refresh_token_enc), scope: `${GRAPH}/.default` },
+    proxy,
+  );
+  if (!t.ok) throw new AzureError(`Không lấy được quyền Microsoft Graph: ${t.json.error_description?.split("\n")[0] || t.json.error}`, t.status);
+  const graph = async (path: string, body: unknown) => {
+    const res = await netFetch(
+      `${GRAPH}/v1.0${path}`,
+      { method: "POST", headers: { authorization: `Bearer ${t.json.access_token}`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) },
+      proxy,
+    );
+    const j = (await res.json().catch(() => ({}))) as any;
+    if (!res.ok) throw new AzureError(`Tạo app đăng nhập thất bại: ${j.error?.message || res.status}`, res.status);
+    return j;
+  };
+  const app = await graph("/applications", {
+    displayName: `Key Manager (${new URL(redirectUri).host})`,
+    signInAudience: "AzureADMultipleOrgs",
+    web: { redirectUris: [redirectUri] },
+    requiredResourceAccess: [
+      // Azure Service Management → user_impersonation
+      { resourceAppId: "797f4846-ba00-4fd7-ba43-dac1f8f63013", resourceAccess: [{ id: "41094075-9dad-400e-a0bd-54e686782033", type: "Scope" }] },
+      // Microsoft Graph → User.Read (đọc email người đăng nhập)
+      { resourceAppId: "00000003-0000-0000-c000-000000000000", resourceAccess: [{ id: "e1fe6dd8-ba31-4d61-89e7-88639da4683d", type: "Scope" }] },
+    ],
+  });
+  const pw = await graph(`/applications/${app.id}/addPassword`, {
+    passwordCredential: { displayName: "key-manager", endDateTime: new Date(Date.now() + 2 * 365 * 86400_000).toISOString() },
+  });
+  setSetting("azure_web_app", JSON.stringify({ clientId: app.appId, secretEnc: encrypt(pw.secretText), redirectUri }));
+  return app.appId as string;
+}
+
+/** Bước 1 của cách chuyển hướng: tạo URL đăng nhập Microsoft. */
+export function startWebLogin(redirectUri: string, proxy: string | null): string {
+  const app = getWebApp();
+  if (!app) throw new AzureError("Chưa có app đăng nhập.");
+  const state = crypto.randomBytes(16).toString("hex");
+  const verifier = crypto.randomBytes(32).toString("base64url");
+  const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+  pendingWeb.set(state, { verifier, expiresAt: Date.now() + 15 * 60_000, proxy, redirectUri });
+  const q = new URLSearchParams({
+    client_id: app.clientId,
+    response_type: "code",
+    redirect_uri: redirectUri,
+    response_mode: "query",
+    scope: ARM_SCOPE,
+    state,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    prompt: "select_account",
+  });
+  return `${LOGIN}/organizations/oauth2/v2.0/authorize?${q}`;
+}
+
+/** Bước 2: Microsoft chuyển về kèm code → đổi lấy token và lưu tài khoản. */
+export async function finishWebLogin(state: string, code: string): Promise<{ email: string; connectionId: number }> {
+  const p = pendingWeb.get(state);
+  pendingWeb.delete(state);
+  if (!p || Date.now() > p.expiresAt) throw new AzureError("Phiên đăng nhập đã hết hạn, hãy bấm đăng nhập lại.");
+  const app = getWebApp();
+  if (!app) throw new AzureError("Chưa có app đăng nhập.");
+  const r = await post(
+    `${LOGIN}/organizations/oauth2/v2.0/token`,
+    { grant_type: "authorization_code", client_id: app.clientId, client_secret: app.secret, code, redirect_uri: p.redirectUri, code_verifier: p.verifier, scope: ARM_SCOPE },
+    p.proxy,
+  );
+  if (!r.ok) throw new AzureError(r.json.error_description?.split("\n")[0] || r.json.error || "Đăng nhập thất bại", r.status);
+  return saveLogin(r.json, app.clientId, app.secret, p.proxy);
+}
+
+// ───── Cách mã thiết bị ─────
+export async function startDeviceLogin(proxy: string | null = null) {
+  const r = await post(`${LOGIN}/organizations/oauth2/v2.0/devicecode`, { client_id: CLI_CLIENT_ID, scope: ARM_SCOPE }, proxy);
+  if (!r.ok) throw new AzureError(r.json.error_description || "Không bắt đầu được đăng nhập Microsoft", r.status);
+  const id = crypto.randomBytes(16).toString("hex");
+  pending.set(id, { deviceCode: r.json.device_code, interval: r.json.interval || 5, expiresAt: Date.now() + (r.json.expires_in || 900) * 1000, proxy });
+  return { id, userCode: r.json.user_code as string, verificationUri: r.json.verification_uri as string, interval: (r.json.interval || 5) as number };
+}
+
 export type PollResult = { state: "pending" } | { state: "expired" } | { state: "error"; error: string } | { state: "done"; email: string; connectionId: number };
 
 export async function pollDeviceLogin(id: string): Promise<PollResult> {
@@ -59,11 +162,11 @@ export async function pollDeviceLogin(id: string): Promise<PollResult> {
     pending.delete(id);
     return { state: "expired" };
   }
-  const r = await post(`${LOGIN}/organizations/oauth2/v2.0/token`, {
-    grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-    client_id: CLIENT_ID,
-    device_code: p.deviceCode,
-  });
+  const r = await post(
+    `${LOGIN}/organizations/oauth2/v2.0/token`,
+    { grant_type: "urn:ietf:params:oauth:grant-type:device_code", client_id: CLI_CLIENT_ID, device_code: p.deviceCode },
+    p.proxy,
+  );
   if (!r.ok) {
     const err = r.json.error;
     if (err === "authorization_pending" || err === "slow_down") return { state: "pending" };
@@ -72,50 +175,86 @@ export async function pollDeviceLogin(id: string): Promise<PollResult> {
     return { state: "error", error: r.json.error_description || err || "Đăng nhập thất bại" };
   }
   pending.delete(id);
-  const claims = decodeJwt(r.json.id_token || r.json.access_token);
+  return { state: "done", ...saveLogin(r.json, CLI_CLIENT_ID, "", p.proxy) };
+}
+
+// ───── Lưu tài khoản ─────
+function saveLogin(tok: Record<string, any>, clientId: string, secret: string, proxy: string | null) {
+  const claims = decodeJwt(tok.id_token || tok.access_token);
   const email: string = claims.preferred_username || claims.upn || claims.email || "Tài khoản Microsoft";
-  const tenantId: string = claims.tid || decodeJwt(r.json.access_token).tid || "organizations";
+  const tenantId: string = claims.tid || decodeJwt(tok.access_token).tid || "organizations";
   const db = getDb();
   // Đăng nhập lại cùng tài khoản thì cập nhật kết nối cũ.
   const existing = db.prepare("SELECT id FROM connections WHERE auth_type = 'user' AND account_email = ? AND tenant_id = ?").get(email, tenantId) as { id: number } | undefined;
   let connectionId: number;
   if (existing) {
-    db.prepare("UPDATE connections SET refresh_token_enc = ?, status = 'ok', last_error = NULL, last_checked_at = datetime('now') WHERE id = ?").run(encrypt(r.json.refresh_token), existing.id);
+    db.prepare(
+      "UPDATE connections SET client_id = ?, client_secret_enc = ?, refresh_token_enc = ?, proxy_enc = COALESCE(?, proxy_enc), status = 'ok', last_error = NULL, last_checked_at = datetime('now') WHERE id = ?",
+    ).run(clientId, encrypt(secret), encrypt(tok.refresh_token), proxy ? encrypt(proxy) : null, existing.id);
     connectionId = existing.id;
   } else {
     connectionId = Number(
       db.prepare(
-        "INSERT INTO connections (name, tenant_id, client_id, client_secret_enc, auth_type, refresh_token_enc, account_email, status, last_checked_at) VALUES (?, ?, ?, ?, 'user', ?, ?, 'ok', datetime('now'))",
-      ).run(email, tenantId, CLIENT_ID, encrypt(""), encrypt(r.json.refresh_token), email).lastInsertRowid,
+        "INSERT INTO connections (name, tenant_id, client_id, client_secret_enc, auth_type, refresh_token_enc, account_email, proxy_enc, status, last_checked_at) VALUES (?, ?, ?, ?, 'user', ?, ?, ?, 'ok', datetime('now'))",
+      ).run(email, tenantId, clientId, encrypt(secret), encrypt(tok.refresh_token), email, proxy ? encrypt(proxy) : null).lastInsertRowid,
     );
   }
-  tokenCache.set(connectionId, { token: r.json.access_token, exp: Date.now() + (r.json.expires_in || 3600) * 1000 });
-  return { state: "done", email, connectionId };
+  tokenCache.delete(connectionId);
+  const proxyNow = connectionProxy(connectionId);
+  tokenCache.set(connectionId, { token: tok.access_token, exp: Date.now() + (tok.expires_in || 3600) * 1000 });
+  rememberTokenProxy(tok.access_token, proxyNow);
+  return { email, connectionId };
+}
+
+type ConnRow = { tenant_id: string; client_id: string; client_secret_enc: string; auth_type: string; refresh_token_enc: string | null; proxy_enc: string | null };
+function connRow(id: number): ConnRow {
+  return getDb().prepare("SELECT tenant_id, client_id, client_secret_enc, auth_type, refresh_token_enc, proxy_enc FROM connections WHERE id = ?").get(id) as ConnRow;
+}
+
+export function connectionProxy(id: number): string | null {
+  const r = getDb().prepare("SELECT proxy_enc FROM connections WHERE id = ?").get(id) as { proxy_enc: string | null } | undefined;
+  try {
+    return r?.proxy_enc ? decrypt(r.proxy_enc) : null;
+  } catch {
+    return null;
+  }
+}
+export function setConnectionProxy(id: number, proxy: string | null) {
+  getDb().prepare("UPDATE connections SET proxy_enc = ? WHERE id = ?").run(proxy ? encrypt(proxy) : null, id);
+  tokenCache.delete(id); // token mới sẽ đi qua proxy mới
 }
 
 const tokenCache = new Map<number, { token: string; exp: number }>();
 
 /** Lấy token ARM cho 1 kết nối, dù là service principal hay tài khoản Microsoft. */
 export async function tokenForConnection(id: number): Promise<string> {
-  const row = getDb()
-    .prepare("SELECT tenant_id, client_id, client_secret_enc, auth_type, refresh_token_enc FROM connections WHERE id = ?")
-    .get(id) as { tenant_id: string; client_id: string; client_secret_enc: string; auth_type: string; refresh_token_enc: string | null };
+  const row = connRow(id);
+  const proxy = row.proxy_enc ? decrypt(row.proxy_enc) : null;
   if (row.auth_type !== "user") {
-    return getArmToken({ tenantId: row.tenant_id, clientId: row.client_id, clientSecret: decrypt(row.client_secret_enc) });
+    const t = await getArmToken({ tenantId: row.tenant_id, clientId: row.client_id, clientSecret: decrypt(row.client_secret_enc) });
+    rememberTokenProxy(t, proxy);
+    return t;
   }
   const hit = tokenCache.get(id);
   if (hit && hit.exp > Date.now() + 60_000) return hit.token;
   if (!row.refresh_token_enc) throw new AzureError("Kết nối chưa đăng nhập. Hãy đăng nhập Microsoft lại.");
-  const r = await post(`${LOGIN}/${encodeURIComponent(row.tenant_id)}/oauth2/v2.0/token`, {
-    grant_type: "refresh_token",
-    client_id: row.client_id,
-    refresh_token: decrypt(row.refresh_token_enc),
-    scope: ARM_SCOPE,
-  });
+  const secret = row.client_secret_enc ? decrypt(row.client_secret_enc) : "";
+  const r = await post(
+    `${LOGIN}/${encodeURIComponent(row.tenant_id)}/oauth2/v2.0/token`,
+    {
+      grant_type: "refresh_token",
+      client_id: row.client_id,
+      ...(secret ? { client_secret: secret } : {}),
+      refresh_token: decrypt(row.refresh_token_enc),
+      scope: ARM_SCOPE,
+    },
+    proxy,
+  );
   if (!r.ok) throw new AzureError(`Phiên đăng nhập Microsoft đã hết hạn, hãy đăng nhập lại (${r.json.error_description?.split("\n")[0] || r.json.error})`, r.status);
   if (r.json.refresh_token) {
     getDb().prepare("UPDATE connections SET refresh_token_enc = ? WHERE id = ?").run(encrypt(r.json.refresh_token), id);
   }
   tokenCache.set(id, { token: r.json.access_token, exp: Date.now() + (r.json.expires_in || 3600) * 1000 });
+  rememberTokenProxy(r.json.access_token, proxy);
   return r.json.access_token;
 }

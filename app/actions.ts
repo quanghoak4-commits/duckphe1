@@ -12,8 +12,11 @@ import { setSetting } from "@/lib/costs";
 import { renameConnection, importKeysFromAccount } from "@/lib/accounts";
 import { createAiResource, deployModel } from "@/lib/azureManage";
 import { tokenForConnection } from "@/lib/azureAuth";
+import { setAiSetting } from "@/lib/botAi";
 import { checkToken, setBotToken, newLinkCode, unlinkChat, linkedChats, notifyAll, costText } from "@/lib/telegram";
-import { startDeviceLogin, pollDeviceLogin, type PollResult } from "@/lib/azureAuth";
+import { startDeviceLogin, pollDeviceLogin, type PollResult, getWebApp, startWebLogin, createWebApp, setConnectionProxy } from "@/lib/azureAuth";
+import { normalizeProxy, testProxy, maskProxy } from "@/lib/net";
+import { headers } from "next/headers";
 import { normalizeEndpoint, getArmToken, listCognitiveAccounts } from "@/lib/azure";
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -233,12 +236,55 @@ export async function deleteSiteAction(id: number) {
 }
 
 // ───── Đăng nhập Microsoft (device code) ─────
-export async function startMicrosoftLoginAction() {
+/** Địa chỉ quay về sau khi đăng nhập Microsoft, lấy theo tên miền đang truy cập. */
+async function azureRedirectUri() {
+  const h = await headers();
+  const host = h.get("x-forwarded-host") || h.get("host") || "localhost:3000";
+  const proto = h.get("x-forwarded-proto") || (host.startsWith("localhost") ? "http" : "https");
+  return `${proto}://${host}/api/azure/callback`;
+}
+
+export type MsStart =
+  | { ok: true; mode: "redirect"; url: string }
+  | { ok: true; mode: "code"; id: string; userCode: string; verificationUri: string; interval: number }
+  | { ok: false; error: string };
+
+export async function startMicrosoftLoginAction(proxyRaw = "", forceCode = false): Promise<MsStart> {
   await requireAdmin();
   try {
-    return { ok: true as const, ...(await startDeviceLogin()) };
+    const proxy = normalizeProxy(proxyRaw);
+    if (proxy) await testProxy(proxy).catch((e) => { throw new Error(`Proxy không dùng được: ${(e as Error).message}`); });
+    if (!forceCode && getWebApp()) return { ok: true, mode: "redirect", url: startWebLogin(await azureRedirectUri(), proxy) };
+    return { ok: true, mode: "code", ...(await startDeviceLogin(proxy)) };
   } catch (e) {
-    return { ok: false as const, error: (e as Error).message };
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+export async function createWebAppAction(connectionId: number): Promise<{ ok?: string; error?: string }> {
+  const user = await requireAdmin();
+  try {
+    const appId = await createWebApp(connectionId, await azureRedirectUri());
+    audit(user.id, "azure.web_app", appId);
+    revalidatePath("/accounts");
+    return { ok: "Đã bật đăng nhập kiểu chuyển trang. Chờ khoảng 1 phút để Microsoft cập nhật rồi thử." };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function setProxyAction(connectionId: number, _: unknown, form: FormData): Promise<{ ok?: string; error?: string }> {
+  const user = await requireAdmin();
+  try {
+    const proxy = normalizeProxy(str(form, "proxy"));
+    let ip = "";
+    if (proxy) ip = await testProxy(proxy).catch((e) => { throw new Error(`Proxy không dùng được: ${(e as Error).message}`); });
+    setConnectionProxy(connectionId, proxy);
+    audit(user.id, "connections.proxy", `${connectionId} ${maskProxy(proxy)}`);
+    revalidatePath(`/accounts/${connectionId}`);
+    return { ok: proxy ? `Đã lưu proxy. IP ra ngoài: ${ip}` : "Đã bỏ proxy, tài khoản đi thẳng từ server." };
+  } catch (e) {
+    return { error: (e as Error).message };
   }
 }
 
@@ -397,6 +443,19 @@ export async function reportHourAction(form: FormData) {
   await requireAdmin();
   const h = Math.min(23, Math.max(0, Math.floor(Number(str(form, "hour")))));
   setSetting("telegram_report_hour", String(h));
+  revalidatePath("/settings");
+}
+
+export async function botAiAction(form: FormData) {
+  const user = await requireAdmin();
+  const v = str(form, "ai");
+  if (v === "off") setAiSetting("off");
+  else if (v === "manual" && str(form, "deployment")) setAiSetting({ keyId: Number(str(form, "key")), deployment: str(form, "deployment") });
+  else if (v.includes("|")) {
+    const [id, ...rest] = v.split("|");
+    setAiSetting({ keyId: Number(id), deployment: rest.join("|") });
+  } else setAiSetting(null);
+  audit(user.id, "telegram.ai", v);
   revalidatePath("/settings");
 }
 

@@ -4,6 +4,8 @@ import { cnyPerUsd, getSetting } from "@/lib/costs";
 import { getBotToken, linkedChats, reportHour, checkToken } from "@/lib/telegram";
 import RateForm from "./RateForm";
 import TelegramSettings from "./TelegramSettings";
+import { keysRepo } from "@/lib/repo";
+import { aiOptions, getAiSetting, resolveAi } from "@/lib/botAi";
 
 export default async function SettingsPage() {
   await requireAdmin();
@@ -24,8 +26,22 @@ export default async function SettingsPage() {
       </div>
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Bot Telegram</h2>
-        <TelegramSettings botName={botName} chats={linkedChats()} hour={reportHour()} />
+        <TelegramSettings botName={botName} chats={linkedChats()} hour={reportHour()} ai={aiProps()} />
       </div>
     </>
   );
+}
+
+function aiProps() {
+  const s = getAiSetting();
+  const active = resolveAi();
+  return {
+    claudeKeys: keysRepo.list().filter((k) => k.provider === "claude").map((k) => ({ id: k.id, label: k.label || k.resource_name || `Key #${k.id}` })),
+    options: [
+      ...aiOptions().map((o) => ({ value: `${o.keyId}|${o.deployment}`, label: o.label })),
+      ...(s && s !== "off" && !aiOptions().some((o) => o.keyId === s.keyId && o.deployment === s.deployment) ? [{ value: `${s.keyId}|${s.deployment}`, label: `${s.deployment} · Key #${s.keyId}` }] : []),
+    ],
+    current: s === "off" ? "off" : s ? `${s.keyId}|${s.deployment}` : "auto",
+    active: active ? active.deployment : null,
+  };
 }

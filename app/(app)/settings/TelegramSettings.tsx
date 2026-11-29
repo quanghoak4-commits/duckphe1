@@ -1,12 +1,15 @@
 "use client";
 import { useActionState, useState } from "react";
-import { saveBotTokenAction, removeBotAction, linkCodeAction, unlinkChatAction, reportHourAction, testBotAction, type BotState } from "@/app/actions";
+import { saveBotTokenAction, removeBotAction, linkCodeAction, unlinkChatAction, reportHourAction, testBotAction, botAiAction, type BotState } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 
-export default function TelegramSettings({ botName, chats, hour }: { botName: string | null; chats: { id: number; name: string }[]; hour: number }) {
+type Ai = { options: { value: string; label: string }[]; claudeKeys: { id: number; label: string }[]; current: string; active: string | null };
+
+export default function TelegramSettings({ botName, chats, hour, ai }: { botName: string | null; chats: { id: number; name: string }[]; hour: number; ai: Ai }) {
   const [state, action] = useActionState<BotState, FormData>(saveBotTokenAction, {});
   const [code, setCode] = useState<string | null>(null);
   const [test, setTest] = useState<string | null>(null);
+  const [aiSel, setAiSel] = useState(ai.current);
 
   if (!botName) {
     return (
@@ -51,7 +54,30 @@ export default function TelegramSettings({ botName, chats, hour }: { botName: st
         <div style={{ width: 220 }}><label>Gửi báo cáo hằng ngày lúc (giờ VN)</label><input name="hour" type="number" min={0} max={23} defaultValue={hour} /></div>
         <SubmitButton className="">Lưu</SubmitButton>
       </form>
-      <p className="faint small" style={{ marginBottom: 0 }}>Lệnh bot: /chiphi, /ban, /ban tên-bàn, /key, /capnhat. Bot tự báo khi có key bị lỗi.</p>
+      <form action={botAiAction} className="row" style={{ alignItems: "flex-end", marginTop: 16 }}>
+        <div style={{ flex: 1, maxWidth: 460 }}>
+          <label>Trợ lý AI (trả lời tin nhắn thường)</label>
+          <select name="ai" value={aiSel} onChange={(e) => setAiSel(e.target.value)}>
+            <option value="auto">Tự động chọn model Claude</option>
+            {ai.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            {ai.claudeKeys.length > 0 && <option value="manual">Nhập tay tên deployment...</option>}
+            <option value="off">Tắt (chỉ dùng lệnh)</option>
+          </select>
+        </div>
+        {aiSel === "manual" && (
+          <>
+            <div style={{ width: 220 }}><label>Key Claude</label>
+              <select name="key">{ai.claudeKeys.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
+            </div>
+            <div style={{ width: 200 }}><label>Tên deployment</label><input name="deployment" placeholder="claude-sonnet-4-5" required /></div>
+          </>
+        )}
+        <SubmitButton className="">Lưu</SubmitButton>
+      </form>
+      <p className="faint small">
+        {ai.active ? <>Đang dùng: <span className="mono">{ai.active}</span>. Chi phí AI tính vào key đó.</> : ai.current === "off" ? "Trợ lý AI đang tắt." : "Chưa có deployment Claude nào. Deploy 1 model Claude (vd Sonnet) trong tab Tài khoản Azure."}
+      </p>
+      <p className="faint small" style={{ marginBottom: 0 }}>Nhắn bình thường cho bot, hoặc dùng lệnh: /chiphi, /ban, /ban tên-bàn, /key, /capnhat. Bot tự báo khi có key bị lỗi.</p>
     </div>
   );
 }

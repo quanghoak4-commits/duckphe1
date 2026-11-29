@@ -14,7 +14,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <Link href="/" className="brand">Key Manager</Link>
         <NavLink href="/">Tổng quan</NavLink>
         <NavLink href="/sites">Website</NavLink>
-        <NavLink href="/models">Danh mục model</NavLink>
         {isAdmin && <NavLink href="/keys/new">Thêm key</NavLink>}
         {isAdmin && <NavLink href="/accounts">Tài khoản Azure</NavLink>}
         {isAdmin && <NavLink href="/settings">Cài đặt</NavLink>}

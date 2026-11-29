@@ -5,9 +5,13 @@ import { fmtTime, fmtUsd } from "@/lib/format";
 import { Status } from "@/components/Badges";
 import MicrosoftLogin from "./MicrosoftLogin";
 import AddConnectionForm from "./AddConnectionForm";
+import EnableRedirect from "./EnableRedirect";
+import { getWebApp } from "@/lib/azureAuth";
 
-export default async function AccountsPage() {
+export default async function AccountsPage({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string }> }) {
   await requireAdmin();
+  const q = await searchParams;
+  const redirectMode = !!getWebApp();
   const accounts = accountSummaries();
   const total = accounts.reduce((s, a) => s + a.cost.total, 0);
   const today = accounts.reduce((s, a) => s + a.cost.today, 0);
@@ -22,11 +26,24 @@ export default async function AccountsPage() {
       </div>
 
       <div className="card" style={{ marginBottom: 20 }}>
-        <MicrosoftLogin />
+        {q.ok && <div className="alert ok">Đã kết nối {q.ok}. Đang lấy dữ liệu cho các key...</div>}
+        {q.err && <div className="alert error">Đăng nhập Microsoft thất bại: {q.err}</div>}
+        <MicrosoftLogin redirectMode={redirectMode} />
         <p className="faint small" style={{ marginBottom: 0 }}>
-          Đăng nhập bằng tài khoản dùng ở ai.azure.com. Muốn thêm tài khoản thứ 2, ở trang Microsoft chọn &quot;Dùng tài khoản khác&quot; (hoặc mở link trong cửa sổ ẩn danh) để không bị tự đăng nhập vào tài khoản cũ.
+          {redirectMode
+            ? "Bấm Đăng nhập Microsoft, đăng nhập tài khoản dùng ở ai.azure.com, xong sẽ tự quay về đây. Tài khoản được lưu trên server nên cả nhóm dùng chung, không ai phải đăng nhập lại trên máy mình."
+            : "Đăng nhập bằng tài khoản dùng ở ai.azure.com."}{" "}
+          Proxy (nếu có) được dùng cho mọi lệnh gọi Azure của tài khoản đó.
         </p>
       </div>
+
+      {!redirectMode && accounts.some((a) => a.auth_type === "user") && (
+        <details className="card" style={{ marginBottom: 20 }}>
+          <summary>Bật đăng nhập kiểu chuyển trang (không cần nhập mã)</summary>
+          <p className="muted small" style={{ marginTop: 0 }}>Làm 1 lần: tạo 1 app đăng nhập trong Microsoft Entra của tài khoản đã kết nối. Sau đó mọi người chỉ cần bấm Đăng nhập Microsoft là xong.</p>
+          <EnableRedirect accounts={accounts.filter((a) => a.auth_type === "user").map((a) => ({ id: a.id, email: a.account_email || a.name }))} />
+        </details>
+      )}
 
       {accounts.length > 0 && (
         <div className="stats" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>

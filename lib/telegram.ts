@@ -8,6 +8,7 @@ import { encrypt, decrypt } from "./crypto";
 import { keysRepo } from "./repo";
 import { siteSummaries } from "./sites";
 import { fmtUsd } from "./format";
+import { askAi, clearHistory } from "./botAi";
 
 const API = process.env.TELEGRAM_API_URL || "https://api.telegram.org";
 
@@ -137,12 +138,15 @@ export function keysText(): string {
 }
 
 const HELP = [
-  "<b>Các lệnh:</b>",
+  "Cứ nhắn bình thường, vd: <i>hôm nay tiêu bao nhiêu?</i>, <i>bàn abc.com thực nhận được bao nhiêu?</i>, <i>key nào đang lỗi?</i>",
+  "",
+  "<b>Hoặc dùng lệnh:</b>",
   "/chiphi – chi phí hôm nay, theo giờ, tổng và thực nhận (GPT/Claude)",
   "/ban – danh sách bàn",
   "/ban tên – chi tiết 1 bàn",
   "/key – trạng thái key, key lỗi",
   "/capnhat – lấy số liệu mới từ Azure",
+  "/moi – bắt đầu cuộc trò chuyện mới với trợ lý",
 ].join("\n");
 
 // ───── Xử lý tin nhắn ─────
@@ -184,8 +188,24 @@ async function handle(token: string, msg: { chat: { id: number; title?: string; 
       await refreshAll();
       return send(token, chatId, costText());
     }
-    default:
-      return send(token, chatId, HELP);
+    case "/moi":
+      clearHistory(chatId);
+      return send(token, chatId, "Đã bắt đầu cuộc trò chuyện mới.");
+    default: {
+      if (text.startsWith("/")) return send(token, chatId, HELP);
+      // Tin nhắn thường: hỏi trợ lý AI.
+      const typing = () => tg(token, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
+      typing();
+      const timer = setInterval(typing, 5000);
+      try {
+        const answer = await askAi(chatId, text, () => send(token, chatId, "⏳ Đang lấy số liệu mới từ Azure...").catch(() => {}));
+        return await send(token, chatId, esc(answer));
+      } catch (e) {
+        return await send(token, chatId, `⚠️ Trợ lý AI lỗi: ${esc((e as Error).message)}\n\nBạn vẫn dùng được lệnh /chiphi, /ban, /key.`);
+      } finally {
+        clearInterval(timer);
+      }
+    }
   }
 }
 
