@@ -55,16 +55,17 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
       ) : (
         <div className="table"><div className="table-scroll">
           <table>
-            <thead><tr><th>Tài khoản</th><th className="num">Key</th><th className="num">Hôm nay</th><th className="num">Chi phí tổng</th><th>Trạng thái</th><th>Cập nhật lúc</th></tr></thead>
+            <thead><tr><th>Tài khoản</th><th>Tier</th><th className="num">Key</th><th className="num">Hôm nay</th><th className="num">Chi phí tổng</th><th>Trạng thái</th><th>Cập nhật lúc</th></tr></thead>
             <tbody>
               {accounts.map((a) => (
                 <tr key={a.id} className="link">
                   <td>
                     <Link href={`/accounts/${a.id}`}>
-                      <div className="name">{a.name}{a.tier && <span className="pill gpt" style={{ fontSize: 15, fontWeight: 700, marginLeft: 8, padding: "2px 10px" }}>{a.tier}</span>}</div>
+                      <div className="name">{a.name}</div>
                       <div className="muted small">{a.auth_type === "user" ? a.account_email : `Service principal · ${a.client_id.slice(0, 8)}…`}</div>
                     </Link>
                   </td>
+                  <td>{a.tier ? <span className="pill gpt" style={{ fontSize: 14, fontWeight: 700, padding: "3px 12px", whiteSpace: "nowrap" }}>{a.tier.replace(/^T/, "Tier ")}</span> : <span className="muted">—</span>}</td>
                   <td className="num">{a.activeKeys}/{a.keyCount}</td>
                   <td className="num">{fmtUsd(a.cost.today)}</td>
                   <td className="num">{fmtUsd(a.cost.total)}</td>

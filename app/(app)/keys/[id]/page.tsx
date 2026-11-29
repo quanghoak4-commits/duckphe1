@@ -44,7 +44,7 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
       <div className="page-head">
         <div>
           <div className="cell-row"><h1>{k.label || k.resource_name || `Key #${k.id}`}</h1><ProviderPill provider={k.provider} /></div>
-          <p className="sub"><Status status={k.status} />{conn?.tier && <> · <span className="pill gpt" style={{ fontSize: 15, fontWeight: 700, padding: "2px 10px" }}>{conn.tier}</span></>}{k.region ? ` · ${k.region}` : ""} · kiểm tra lúc {fmtTime(k.last_checked_at)}</p>
+          <p className="sub"><Status status={k.status} />{conn?.tier && <> · <span className="pill gpt" style={{ fontSize: 15, fontWeight: 700, padding: "2px 10px" }}>{conn.tier.replace(/^T/, "Tier ")}</span></>}{k.region ? ` · ${k.region}` : ""} · kiểm tra lúc {fmtTime(k.last_checked_at)}</p>
         </div>
         <div className="row" style={{ gap: 8 }}>
           <form action={refreshKeyAction.bind(null, id)}><SubmitButton className="" pendingText="Đang kiểm tra...">Kiểm tra lại</SubmitButton></form>
