@@ -112,6 +112,7 @@ const migrations: string[] = [
   `ALTER TABLE sites ADD COLUMN price_claude_cny REAL;`,
   // 6: proxy riêng cho từng tài khoản Azure (mã hoá)
   `ALTER TABLE connections ADD COLUMN proxy_enc TEXT;`,
+  // 8 ở dưới
   // 7: mỗi user có sổ riêng (key dùng created_by sẵn có)
   `
   ALTER TABLE connections ADD COLUMN owner_id INTEGER;
@@ -119,6 +120,11 @@ const migrations: string[] = [
   UPDATE connections SET owner_id = (SELECT MIN(id) FROM users WHERE role = 'admin') WHERE owner_id IS NULL;
   UPDATE sites SET owner_id = (SELECT MIN(id) FROM users WHERE role = 'admin') WHERE owner_id IS NULL;
   UPDATE api_keys SET created_by = (SELECT MIN(id) FROM users WHERE role = 'admin') WHERE created_by IS NULL;
+  `,
+  // 8: tier quota của tài khoản (đọc từ Azure, cập nhật hằng ngày)
+  `
+  ALTER TABLE connections ADD COLUMN tier TEXT;
+  ALTER TABLE connections ADD COLUMN tier_checked_at TEXT;
   `,
 ];
 

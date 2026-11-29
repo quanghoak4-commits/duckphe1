@@ -61,7 +61,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
                 <tr key={a.id} className="link">
                   <td>
                     <Link href={`/accounts/${a.id}`}>
-                      <div className="name">{a.name}</div>
+                      <div className="name">{a.name}{a.tier && <span className="pill gpt" style={{ fontSize: 11, marginLeft: 8 }}>{a.tier}</span>}</div>
                       <div className="muted small">{a.auth_type === "user" ? a.account_email : `Service principal · ${a.client_id.slice(0, 8)}…`}</div>
                     </Link>
                   </td>

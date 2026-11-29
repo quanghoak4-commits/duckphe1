@@ -2,9 +2,16 @@
 import { useState } from "react";
 import { bumpTpmAction, bumpAllTpmAction, deleteDeploymentAction } from "@/app/actions";
 
-type Dep = { name: string; model: string | null; tpm: number | null };
+type Dep = { name: string; model: string | null; tpm: number | null; maxTpm: number | null };
 
-/** Bảng model của key + nút kéo max TPM / xoá model (dùng resource_id của key). */
+const fmt = (n: number | null) => {
+  if (n == null) return "—";
+  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return n.toLocaleString();
+};
+
+/** Bảng model: TPM hiện tại + mức tối đa thật, nút kéo max / xoá model. */
 export default function KeyModels({ connectionId, accountId, deps }: { connectionId: number; accountId: string; deps: Dep[] }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok?: string; error?: string }>({});
@@ -14,6 +21,7 @@ export default function KeyModels({ connectionId, accountId, deps }: { connectio
     setMsg(await fn());
     setBusy(null);
   };
+  const atMax = (d: Dep) => d.maxTpm != null && d.tpm != null && d.tpm >= d.maxTpm;
   return (
     <div className="card" style={{ marginBottom: 12 }}>
       <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
@@ -25,19 +33,24 @@ export default function KeyModels({ connectionId, accountId, deps }: { connectio
       {msg.ok && <div className="alert ok">{msg.ok}</div>}
       {msg.error && <div className="alert error">{msg.error}</div>}
       <div className="table"><div className="table-scroll"><table>
-        <thead><tr><th>Model</th><th className="num">TPM</th><th></th><th></th></tr></thead>
+        <thead><tr><th>Model</th><th>TPM hiện tại</th><th>Tối đa</th><th></th><th></th></tr></thead>
         <tbody>
           {deps.map((d) => (
             <tr key={d.name}>
               <td className="name">{d.name}</td>
-              <td className="num">{d.tpm != null ? d.tpm.toLocaleString() : "—"}</td>
-              <td className="num"><button type="button" className="ghost" disabled={!!busy} onClick={() => run(d.name, () => bumpTpmAction(connectionId, accountId, d.name))}>{busy === d.name ? "Đang kéo..." : "Kéo max TPM"}</button></td>
+              <td><strong>{d.tpm != null ? d.tpm.toLocaleString() : "—"}</strong></td>
+              <td className="muted">{d.maxTpm != null ? d.maxTpm.toLocaleString() : "—"}</td>
+              <td className="num">
+                {atMax(d)
+                  ? <span className="status ok">Đã max</span>
+                  : <button type="button" className="ghost" disabled={!!busy} onClick={() => run(d.name, () => bumpTpmAction(connectionId, accountId, d.name))}>{busy === d.name ? "Đang kéo..." : `Kéo max${d.maxTpm != null ? ` (${fmt(d.maxTpm)})` : ""}`}</button>}
+              </td>
               <td className="num"><button type="button" className="ghost danger" disabled={!!busy} onClick={() => { if (confirm(`Xoá model ${d.name}?`)) run("del:" + d.name, () => deleteDeploymentAction(connectionId, accountId, d.name)); }}>{busy === "del:" + d.name ? "Đang xoá..." : "Xoá model"}</button></td>
             </tr>
           ))}
         </tbody>
       </table></div></div>
-      <p className="faint small" style={{ marginBottom: 0 }}>TPM tự cập nhật theo lịch. Kéo max để áp mức tối đa Azure cho phép (vd khi lên tier mới).</p>
+      <p className="faint small" style={{ marginBottom: 0 }}>“Tối đa” là quota thật Azure cấp cho tài khoản (theo tier). Lên tier mới thì mức tối đa tăng, bấm “Kéo max” để áp dụng.</p>
     </div>
   );
 }

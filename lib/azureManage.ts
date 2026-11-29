@@ -137,6 +137,20 @@ export function tierLabel(name: string | null | undefined): string | null {
   const m = name.match(/(\d+)/);
   return m ? `Tier ${m[1]}` : name;
 }
+/** Dạng ngắn: "T1", "T0". */
+export function tierShort(name: string | null | undefined): string | null {
+  if (!name) return null;
+  if (/free/i.test(name)) return "T0";
+  const m = name.match(/(\d+)/);
+  return m ? `T${m[1]}` : name;
+}
+/** Format TPM gọn: 250000 -> "250k", 1000000 -> "1M". */
+export function fmtTpm(n: number | null | undefined): string {
+  if (n == null) return "—";
+  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
+  return String(n);
+}
 
 /** Xoá 1 deployment (model) khỏi resource. */
 export async function deleteDeployment(token: string, accountId: string, deploymentName: string): Promise<void> {
@@ -197,7 +211,7 @@ export async function deployPreset(token: string, accountId: string, location: s
     }
     const sku = m.skus.find((s) => /GlobalStandard/i.test(s.name)) || m.skus.find((s) => /Standard/i.test(s.name)) || m.skus[0];
     // Lúc tạo model: kéo max TPM luôn (thiếu quota thì tự hạ). Sau này tier lên thì KHÔNG tự kéo, phải bấm nút.
-    const r = await deployMaxTpm(token, accountId, { deploymentName: p.deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, maxCapacity: sku.maxCapacity, defaultCapacity: sku.defaultCapacity });
+    const r = await deployMaxTpm(token, accountId, { deploymentName: p.deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, maxCapacity: sku.maxCapacity, defaultCapacity: sku.defaultCapacity, location });
     if (r.ok) deployed.push(`${p.label} → ${m.name} ${m.version} (TPM ${r.capacity! * 1000})`);
     else skipped.push({ label: p.label, reason: r.error!.slice(0, 140) });
   }
@@ -205,14 +219,50 @@ export async function deployPreset(token: string, accountId: string, location: s
 }
 
 /** Deploy 1 model ở TPM tối đa; thiếu quota thì hạ dần. capacity tính theo đơn vị 1.000 TPM. */
+/** Đọc quota thật của region: mỗi dòng là 1 loại (sku+model) với mức đã dùng (current) và trần (limit), đơn vị capacity (×1.000 TPM). */
+export async function getQuotaUsages(token: string, sub: string, location: string): Promise<{ name: string; limit: number; current: number }[]> {
+  try {
+    const r = await arm<{ value: { name?: { value?: string }; currentValue?: number; limit?: number }[] }>(
+      token,
+      `/subscriptions/${sub}/providers/Microsoft.CognitiveServices/locations/${location}/usages?api-version=2024-10-01`,
+    );
+    return (r.value || []).map((u) => ({ name: (u.name?.value || "").toLowerCase(), limit: u.limit ?? 0, current: u.currentValue ?? 0 }));
+  } catch {
+    return [];
+  }
+}
+
+/** Mức capacity tối đa còn kéo được cho 1 (sku, model) tại tài khoản này, theo quota thật. null nếu không đọc được. */
+function availableCapacity(usages: { name: string; limit: number; current: number }[], sku: string, model: string, currentCapacity: number): number | null {
+  const s = sku.toLowerCase(), mdl = model.toLowerCase();
+  const q = usages.find((u) => u.name.includes(s.replace(/\s/g, "")) && u.name.includes(mdl)) || usages.find((u) => u.name.endsWith(mdl) && u.name.includes(s));
+  if (!q || !q.limit) return null;
+  // PUT thay thế deployment hiện tại nên phần capacity nó đang chiếm được trả lại trước.
+  return Math.max(1, Math.floor(q.limit - q.current + currentCapacity));
+}
+
+/**
+ * Deploy 1 model ở TPM tối đa THỰC TẾ tài khoản kéo được (đọc quota của region), không đoán.
+ * currentCapacity = capacity deployment đang có (đơn vị ×1.000 TPM), 0 nếu tạo mới.
+ */
 export async function deployMaxTpm(
   token: string,
   accountId: string,
-  m: { deploymentName: string; format: string; model: string; version: string; sku: string; maxCapacity: number; defaultCapacity: number },
+  m: { deploymentName: string; format: string; model: string; version: string; sku: string; maxCapacity: number; defaultCapacity: number; location: string; currentCapacity?: number },
 ): Promise<{ ok: boolean; capacity?: number; error?: string }> {
-  const caps = [...new Set([m.maxCapacity, Math.floor(m.maxCapacity / 2), Math.floor(m.maxCapacity / 4), m.defaultCapacity, 1].filter((c) => c >= 1))].sort((a, b) => b - a);
+  const sub = accountId.split("/")[2];
+  const usages = await getQuotaUsages(token, sub, m.location);
+  const avail = availableCapacity(usages, m.sku, m.model, m.currentCapacity ?? 0);
+  // Mức muốn kéo: theo quota thật nếu đọc được, nếu không thì dùng max của catalog.
+  const want = avail != null ? Math.min(m.maxCapacity || avail, avail) : m.maxCapacity;
+  // Thử từ mức mong muốn, lỡ lệch thì hạ dần nhẹ (90%) vài lần cho khớp quota.
+  const caps: number[] = [];
+  let c = Math.max(1, want);
+  for (let i = 0; i < 6 && c >= 1; i++) { caps.push(c); c = Math.floor(c * 0.9); }
+  if (!caps.includes(m.defaultCapacity) && m.defaultCapacity >= 1) caps.push(m.defaultCapacity);
+  caps.push(1);
   let lastErr = "";
-  for (const cap of caps) {
+  for (const cap of [...new Set(caps)].sort((a, b) => b - a)) {
     try {
       await deployModel(token, accountId, { deploymentName: m.deploymentName, format: m.format, model: m.model, version: m.version, sku: m.sku, capacity: cap });
       return { ok: true, capacity: cap };
@@ -234,7 +284,9 @@ export async function bumpDeploymentToMax(token: string, accountId: string, depl
   const m = models.find((x) => x.name === dep.model && (!dep.modelVersion || x.version === dep.modelVersion)) || models.find((x) => x.name === dep.model);
   if (!m) return { ok: false, error: `Catalog không còn model ${dep.model}.` };
   const sku = m.skus.find((s) => s.name === dep.sku) || m.skus.find((s) => /GlobalStandard/i.test(s.name)) || m.skus[0];
-  return deployMaxTpm(token, accountId, { deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, maxCapacity: sku.maxCapacity, defaultCapacity: sku.defaultCapacity });
+  const location = await regionOfAccount(token, accountId);
+  const currentCapacity = dep.tpm != null ? Math.round(dep.tpm / 1000) : 0;
+  return deployMaxTpm(token, accountId, { deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, maxCapacity: sku.maxCapacity, defaultCapacity: sku.defaultCapacity, location, currentCapacity });
 }
 
 async function regionOfAccount(token: string, accountId: string): Promise<string> {

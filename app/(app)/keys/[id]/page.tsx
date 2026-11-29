@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireOwner, scopeOf } from "@/lib/owner";
-import { keysRepo } from "@/lib/repo";
+import { keysRepo, connectionsRepo } from "@/lib/repo";
 import { fmtTime, fmtUsd } from "@/lib/format";
 import { keyCosts, emptyCost } from "@/lib/costs";
 import { deleteKeyAction, refreshKeyAction, updateKeyAction } from "@/app/actions";
@@ -9,6 +9,8 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { ProviderPill, Status } from "@/components/Badges";
 import RevealKey from "./RevealKey";
 import DeleteResourceBtn from "./DeleteResourceBtn";
+import { tokenForConnection } from "@/lib/azureAuth";
+import { getQuotaUsages } from "@/lib/azureManage";
 import KeyModels from "./KeyModels";
 
 export default async function KeyPage({ params }: { params: Promise<{ id: string }> }) {
@@ -19,6 +21,22 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
   const deps = keysRepo.deployments(id);
   const isAdmin = !!user; // chủ key hoặc admin (đã kiểm tra ở requireOwner)
   const cost = keyCosts().get(id) || emptyCost();
+  const conn = k.connection_id ? connectionsRepo.list().find((c) => c.id === k.connection_id) : undefined;
+  // Mức TPM tối đa thật của từng model (đọc quota region), để biết còn kéo được tới đâu.
+  const maxTpm = new Map<string, number>();
+  if (k.connection_id && k.resource_id && k.region && deps.length) {
+    try {
+      const token = await tokenForConnection(k.connection_id);
+      const sub = k.resource_id.split("/")[2];
+      const usages = await getQuotaUsages(token, sub, k.region);
+      for (const d of deps) {
+        const skuL = (d.sku || "globalstandard").toLowerCase().replace(/\s/g, "");
+        const mdl = (d.model || "").toLowerCase();
+        const q = usages.find((u) => u.name.includes(skuL) && mdl && u.name.includes(mdl));
+        if (q && q.limit) maxTpm.set(d.name, q.limit * 1000);
+      }
+    } catch { /* không đọc được quota thì thôi */ }
+  }
 
   return (
     <>
@@ -26,7 +44,7 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
       <div className="page-head">
         <div>
           <div className="cell-row"><h1>{k.label || k.resource_name || `Key #${k.id}`}</h1><ProviderPill provider={k.provider} /></div>
-          <p className="sub"><Status status={k.status} /> · kiểm tra lúc {fmtTime(k.last_checked_at)}</p>
+          <p className="sub"><Status status={k.status} />{conn?.tier && <> · <span className="pill gpt" style={{ fontSize: 12 }}>{conn.tier}</span></>}{k.region ? ` · ${k.region}` : ""} · kiểm tra lúc {fmtTime(k.last_checked_at)}</p>
         </div>
         <div className="row" style={{ gap: 8 }}>
           <form action={refreshKeyAction.bind(null, id)}><SubmitButton className="" pendingText="Đang kiểm tra...">Kiểm tra lại</SubmitButton></form>
@@ -46,7 +64,7 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
         <>
           <h2>Model đang triển khai</h2>
           {k.connection_id && k.resource_id ? (
-            <KeyModels connectionId={k.connection_id} accountId={k.resource_id} deps={deps.map((d) => ({ name: d.name, model: d.model, tpm: d.tpm }))} />
+            <KeyModels connectionId={k.connection_id} accountId={k.resource_id} deps={deps.map((d) => ({ name: d.name, model: d.model, tpm: d.tpm, maxTpm: maxTpm.get(d.name) ?? null }))} />
           ) : (
             <div className="row" style={{ gap: 8 }}>
               {deps.map((d) => <span key={d.id} className={`pill ${k.provider}`} style={{ fontSize: 13, padding: "3px 10px" }}>{d.name}{d.tpm != null ? ` · ${d.tpm.toLocaleString()} TPM` : ""}</span>)}
