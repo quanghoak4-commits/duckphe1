@@ -53,7 +53,7 @@ export default async function AccountPage({ params }: { params: Promise<{ id: st
 
       <div className="card" style={{ marginBottom: 20 }}>
         <div className="name" style={{ marginBottom: 4 }}>Tự lấy key từ tài khoản này</div>
-        <p className="muted" style={{ marginTop: 0 }}>Quét mọi resource AI trong tài khoản và tự thêm key còn thiếu (GPT và Claude), không cần chép tay.</p>
+        <p className="muted" style={{ marginTop: 0 }}>Quét mọi resource AI trong tài khoản và tự thêm key GPT còn thiếu, không cần chép tay.</p>
         <ImportKeys id={id} />
       </div>
 

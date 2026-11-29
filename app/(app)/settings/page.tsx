@@ -36,7 +36,7 @@ function aiProps() {
   const s = getAiSetting();
   const active = resolveAi();
   return {
-    claudeKeys: keysRepo.list().filter((k) => k.provider === "claude").map((k) => ({ id: k.id, label: k.label || k.resource_name || `Key #${k.id}` })),
+    gptKeys: keysRepo.list().filter((k) => k.provider === "gpt").map((k) => ({ id: k.id, label: k.label || k.resource_name || `Key #${k.id}` })),
     options: [
       ...aiOptions().map((o) => ({ value: `${o.keyId}|${o.deployment}`, label: o.label })),
       ...(s && s !== "off" && !aiOptions().some((o) => o.keyId === s.keyId && o.deployment === s.deployment) ? [{ value: `${s.keyId}|${s.deployment}`, label: `${s.deployment} · Key #${s.keyId}` }] : []),

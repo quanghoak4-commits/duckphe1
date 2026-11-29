@@ -26,7 +26,7 @@ export default async function CreateResourcePage({ params, searchParams }: { par
   return (
     <>
       <p style={{ margin: "0 0 16px" }}><Link href={`/accounts/${id}`} className="muted">← {conn.name}</Link></p>
-      <div className="page-head"><div><h1>Tạo resource mới</h1><p className="sub">Tạo resource Azure AI Foundry, dùng được cho cả GPT và Claude.</p></div></div>
+      <div className="page-head"><div><h1>Tạo resource mới</h1><p className="sub">Tạo resource Azure AI Foundry cho GPT.</p></div></div>
       {error ? <div className="alert error">{error}</div> : subs.length === 0 ? (
         <div className="card muted">Tài khoản này không có subscription nào đang hoạt động.</div>
       ) : (

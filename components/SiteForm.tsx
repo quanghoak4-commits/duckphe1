@@ -35,20 +35,14 @@ export function SiteForm({ site, keys, selected, rate }: {
       </div>
       <div className="fields-2">
         <div className="field">
-          <label><span className="pill gpt">GPT</span> Giá bàn GPT (tệ / 1 $)</label>
+          <label>Giá bàn (tệ / 1 $)</label>
           <input name="priceCny" inputMode="decimal" defaultValue={site?.price_cny ?? ""} placeholder="Ví dụ: 2" />
         </div>
-        <div className="field">
-          <label><span className="pill claude">Claude</span> Giá bàn Claude (tệ / 1 $)</label>
-          <input name="priceClaudeCny" inputMode="decimal" defaultValue={site?.price_claude_cny ?? ""} placeholder="Ví dụ: 3.5" />
-        </div>
+        <div className="field" />
       </div>
-      <div className="faint small" style={{ marginTop: -6, marginBottom: 8 }}>Thực nhận = chi phí GPT × giá GPT ÷ {rate} + chi phí Claude × giá Claude ÷ {rate} (tỉ giá sửa ở trang Cài đặt)</div>
+      <div className="faint small" style={{ marginTop: -6, marginBottom: 8 }}>Thực nhận = chi phí × giá bàn ÷ {rate} (tỉ giá sửa ở trang Cài đặt)</div>
       <h2 style={{ marginTop: 8 }}>Website này đang chạy key nào?</h2>
-      <div className="fields-2">
-        {group("gpt", "GPT")}
-        {group("claude", "Claude")}
-      </div>
+      {group("gpt", "Key")}
       <div className="field" style={{ marginTop: 16 }}><label>Ghi chú</label><textarea name="notes" rows={2} defaultValue={site?.notes} /></div>
       <div className="row" style={{ justifyContent: "space-between" }}>
         <SubmitButton pendingText="Đang lưu...">Lưu</SubmitButton>

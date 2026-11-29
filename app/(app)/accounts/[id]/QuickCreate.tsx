@@ -3,24 +3,24 @@ import { useActionState } from "react";
 import { quickCreateResourceAction, type ManageState } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 
-/** Tạo resource nhanh: chỉ chọn region, tên tự random. Xong tự chuyển sang trang triển khai model. */
+/** Hai nút tạo resource theo region. Tên resource tự random, tạo xong sang bước triển khai model. */
 export default function QuickCreate({ id }: { id: number }) {
   const [state, action] = useActionState<ManageState, FormData>(quickCreateResourceAction.bind(null, id), {});
   return (
-    <form action={action} className="card" style={{ marginBottom: 20 }}>
-      <div className="name" style={{ marginBottom: 8 }}>Tạo resource nhanh</div>
+    <div className="card" style={{ marginBottom: 20 }}>
+      <div className="name" style={{ marginBottom: 8 }}>Tạo resource</div>
       {state.error && <div className="alert error">{state.error}</div>}
-      <div className="row" style={{ alignItems: "flex-end" }}>
-        <div style={{ width: 240 }}>
-          <label>Region</label>
-          <select name="location" defaultValue="eastus2">
-            <option value="eastus2">East US 2</option>
-            <option value="swedencentral">Sweden Central</option>
-          </select>
-        </div>
-        <SubmitButton className="primary" pendingText="Đang tạo (1–2 phút)...">Tạo resource</SubmitButton>
-        <span className="faint small">Tên resource tự đặt ngẫu nhiên. Tạo xong sẽ sang bước chọn model.</span>
+      <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+        <form action={action}>
+          <input type="hidden" name="location" value="eastus2" />
+          <SubmitButton className="primary" pendingText="Đang tạo US East 2...">Tạo resource US East 2</SubmitButton>
+        </form>
+        <form action={action}>
+          <input type="hidden" name="location" value="swedencentral" />
+          <SubmitButton className="primary" pendingText="Đang tạo Sweden...">Tạo resource Sweden Central</SubmitButton>
+        </form>
+        <span className="faint small">Tên resource tự đặt ngẫu nhiên. Tạo xong (1–2 phút) sẽ sang bước triển khai bộ model.</span>
       </div>
-    </form>
+    </div>
   );
 }

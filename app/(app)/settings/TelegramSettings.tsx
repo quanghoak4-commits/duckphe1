@@ -3,7 +3,7 @@ import { useActionState, useState } from "react";
 import { saveBotTokenAction, removeBotAction, linkCodeAction, unlinkChatAction, reportHourAction, testBotAction, botAiAction, type BotState } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
 
-type Ai = { options: { value: string; label: string }[]; claudeKeys: { id: number; label: string }[]; current: string; active: string | null };
+type Ai = { options: { value: string; label: string }[]; gptKeys: { id: number; label: string }[]; current: string; active: string | null };
 
 export default function TelegramSettings({ botName, chats, hour, ai }: { botName: string | null; chats: { id: number; name: string }[]; hour: number; ai: Ai }) {
   const [state, action] = useActionState<BotState, FormData>(saveBotTokenAction, {});
@@ -58,24 +58,24 @@ export default function TelegramSettings({ botName, chats, hour, ai }: { botName
         <div style={{ flex: 1, maxWidth: 460 }}>
           <label>Trợ lý AI (trả lời tin nhắn thường)</label>
           <select name="ai" value={aiSel} onChange={(e) => setAiSel(e.target.value)}>
-            <option value="auto">Tự động chọn model Claude</option>
+            <option value="auto">Tự động chọn model GPT</option>
             {ai.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-            {ai.claudeKeys.length > 0 && <option value="manual">Nhập tay tên deployment...</option>}
+            {ai.gptKeys.length > 0 && <option value="manual">Nhập tay tên deployment...</option>}
             <option value="off">Tắt (chỉ dùng lệnh)</option>
           </select>
         </div>
         {aiSel === "manual" && (
           <>
-            <div style={{ width: 220 }}><label>Key Claude</label>
-              <select name="key">{ai.claudeKeys.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
+            <div style={{ width: 220 }}><label>Key GPT</label>
+              <select name="key">{ai.gptKeys.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
             </div>
-            <div style={{ width: 200 }}><label>Tên deployment</label><input name="deployment" placeholder="claude-sonnet-4-5" required /></div>
+            <div style={{ width: 200 }}><label>Tên deployment</label><input name="deployment" placeholder="gpt-5.6-sol" required /></div>
           </>
         )}
         <SubmitButton className="">Lưu</SubmitButton>
       </form>
       <p className="faint small">
-        {ai.active ? <>Đang dùng: <span className="mono">{ai.active}</span>. Chi phí AI tính vào key đó.</> : ai.current === "off" ? "Trợ lý AI đang tắt." : "Chưa có deployment Claude nào. Deploy 1 model Claude (vd Sonnet) trong tab Tài khoản Azure."}
+        {ai.active ? <>Đang dùng: <span className="mono">{ai.active}</span>. Chi phí AI tính vào key đó.</> : ai.current === "off" ? "Trợ lý AI đang tắt." : "Chưa có deployment GPT nào. Deploy 1 model GPT trong tab Tài khoản Azure."}
       </p>
       <p className="faint small" style={{ marginBottom: 0 }}>Nhắn bình thường cho bot, hoặc dùng lệnh: /chiphi, /ban, /ban tên-bàn, /key, /capnhat. Bot tự báo khi có key bị lỗi.</p>
     </div>

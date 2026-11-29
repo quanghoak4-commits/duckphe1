@@ -1,6 +1,6 @@
 /**
  * Trợ lý AI cho bot Telegram: người dùng nhắn bình thường (không cần lệnh),
- * bot hỏi Claude (chạy trên chính key Azure Foundry của bạn) kèm công cụ đọc số liệu của web.
+ * bot hỏi GPT (chạy trên chính key Azure Foundry của bạn) kèm công cụ đọc số liệu của web.
  */
 import { getDb } from "./db";
 import { getSetting, setSetting, cnyPerUsd, keyCosts, emptyCost, todayUtc } from "./costs";
@@ -11,12 +11,12 @@ import { siteSummaries } from "./sites";
 export type AiTarget = { keyId: number; deployment: string };
 export type AiOption = AiTarget & { label: string };
 
-/** Mọi deployment Claude đang có (để chọn trong Cài đặt). */
+/** Mọi deployment GPT đang có (để chọn trong Cài đặt). */
 export function aiOptions(): AiOption[] {
   const keys = new Map(keysRepo.list().map((k) => [k.id, k]));
   return keysRepo
     .deployments()
-    .filter((d) => /claude/i.test(`${d.model || ""} ${d.name}`) && keys.has(d.key_id))
+    .filter((d) => keys.get(d.key_id)?.provider === "gpt")
     .map((d) => {
       const k = keys.get(d.key_id)!;
       return { keyId: k.id, deployment: d.name, label: `${d.name} · ${k.label || k.resource_name || `Key #${k.id}`}${k.status === "error" ? " (lỗi)" : ""}` };
@@ -37,16 +37,13 @@ export function setAiSetting(v: AiTarget | "off" | null) {
   setSetting("bot_ai", v === "off" ? "off" : v ? JSON.stringify(v) : "");
 }
 
-/** Model đang dùng: theo Cài đặt, nếu để "Tự động" thì chọn deployment Claude tốt nhất của key đang hoạt động. */
+/** Model đang dùng: theo Cài đặt, nếu để "Tự động" thì chọn deployment GPT đầu tiên của key đang hoạt động. */
 export function resolveAi(): AiTarget | null {
   const s = getAiSetting();
   if (s === "off") return null;
   if (s) return s;
   const keys = new Map(keysRepo.list().map((k) => [k.id, k]));
-  const rank = (n: string) => (/sonnet/i.test(n) ? 0 : /opus/i.test(n) ? 1 : /haiku/i.test(n) ? 2 : 3);
-  const opts = aiOptions()
-    .filter((o) => keys.get(o.keyId)?.status !== "error")
-    .sort((a, b) => rank(a.deployment) - rank(b.deployment));
+  const opts = aiOptions().filter((o) => keys.get(o.keyId)?.status !== "error");
   return opts[0] ?? null;
 }
 
@@ -63,23 +60,19 @@ function siteShares() {
 function toolOverview() {
   const keys = keysRepo.list();
   const costs = keyCosts();
-  const sum = (p?: string) =>
-    keys
-      .filter((k) => !p || k.provider === p)
-      .reduce((a, k) => {
-        const c = costs.get(k.id) || emptyCost();
-        return { hom_nay: a.hom_nay + c.today, moi_gio: a.moi_gio + c.perHour, tong: a.tong + c.total };
-      }, { hom_nay: 0, moi_gio: 0, tong: 0 });
-  const round = (o: { hom_nay: number; moi_gio: number; tong: number }) => ({ hom_nay: r2(o.hom_nay), moi_gio: r2(o.moi_gio), tong: r2(o.tong) });
+  const sum = keys.reduce((a, k) => {
+    const c = costs.get(k.id) || emptyCost();
+    return { hom_nay: a.hom_nay + c.today, moi_gio: a.moi_gio + c.perHour, tong: a.tong + c.total };
+  }, { hom_nay: 0, moi_gio: 0, tong: 0 });
   const sites = siteSummaries();
-  const rec = (p: "all" | "gpt" | "claude") => r2(sites.reduce((s, x) => s + (x.received[p].total || 0), 0));
   return {
     don_vi: "USD",
     ngay_utc: todayUtc(),
     ti_gia_te_moi_usd: cnyPerUsd(),
-    tat_ca: { ...round(sum()), thuc_nhan_tong: rec("all") },
-    gpt: { ...round(sum("gpt")), thuc_nhan_tong: rec("gpt") },
-    claude: { ...round(sum("claude")), thuc_nhan_tong: rec("claude") },
+    hom_nay: r2(sum.hom_nay),
+    moi_gio: r2(sum.moi_gio),
+    tong: r2(sum.tong),
+    thuc_nhan_tong: r2(sites.reduce((s, x) => s + (x.received.all.total || 0), 0)),
     so_key: keys.length,
     so_key_loi: keys.filter((k) => k.status === "error").length,
     so_ban: sites.length,
@@ -95,21 +88,11 @@ function toolSites(filter?: string) {
   return sites.map((s) => ({
     ten: s.name,
     ten_mien: s.domain,
-    gia_gpt_te: s.price_cny,
-    gia_claude_te: s.price_claude_cny,
-    chi_phi: {
-      tat_ca: { hom_nay: r2(s.cost.all.today), moi_gio: r2(s.cost.all.perHour), tong: r2(s.cost.all.total) },
-      gpt: { hom_nay: r2(s.cost.gpt.today), tong: r2(s.cost.gpt.total) },
-      claude: { hom_nay: r2(s.cost.claude.today), tong: r2(s.cost.claude.total) },
-    },
-    thuc_nhan: {
-      tat_ca: { hom_nay: r2(s.received.all.today), tong: r2(s.received.all.total) },
-      gpt: { hom_nay: r2(s.received.gpt.today), tong: r2(s.received.gpt.total) },
-      claude: { hom_nay: r2(s.received.claude.today), tong: r2(s.received.claude.total) },
-    },
+    gia_te: s.price_cny,
+    chi_phi: { hom_nay: r2(s.cost.all.today), moi_gio: r2(s.cost.all.perHour), tong: r2(s.cost.all.total) },
+    thuc_nhan: { hom_nay: r2(s.received.all.today), tong: r2(s.received.all.total) },
     key: s.keys.map((k) => ({
       ten: k.label || `Key #${k.id}`,
-      loai: k.provider,
       endpoint: k.endpoint,
       region: k.region,
       trang_thai: k.status,
@@ -133,7 +116,6 @@ function toolKeys(filter?: string) {
     const c = costs.get(k.id) || emptyCost();
     return {
       ten: k.label || `Key #${k.id}`,
-      loai: k.provider,
       endpoint: k.endpoint,
       region: k.region,
       trang_thai: k.status,
@@ -155,43 +137,37 @@ function toolDaily(days = 7, site?: string, provider?: string) {
     .all(from) as { key_id: number; day: string; cost: number; provider: string }[];
   const rate = cnyPerUsd();
   let weight: Map<number, number> | null = null; // key -> hệ số chia cho bàn
-  let price: { gpt: number | null; claude: number | null } | null = null;
+  let price: number | null = null;
   if (site) {
     const f = site.toLowerCase();
-    const s = (getDb().prepare("SELECT * FROM sites").all() as { id: number; name: string; domain: string; price_cny: number | null; price_claude_cny: number | null }[]).find(
+    const s = (getDb().prepare("SELECT * FROM sites").all() as { id: number; name: string; domain: string; price_cny: number | null }[]).find(
       (x) => x.name.toLowerCase().includes(f) || x.domain.toLowerCase().includes(f),
     );
     if (!s) return { loi: `Không có bàn nào khớp "${site}"` };
     const { links, share } = siteShares();
     weight = new Map(links.filter((l) => l.site_id === s.id).map((l) => [l.key_id, 1 / (share.get(l.key_id) || 1)]));
-    price = { gpt: s.price_cny, claude: s.price_claude_cny };
+    price = s.price_cny;
   }
-  const byDay = new Map<string, { gpt: number; claude: number }>();
+  const byDay = new Map<string, number>();
   for (const r of rows) {
     if (provider && r.provider !== provider) continue;
     const w = weight ? weight.get(r.key_id) : 1;
     if (!w) continue;
-    const d = byDay.get(r.day) || { gpt: 0, claude: 0 };
-    d[r.provider === "claude" ? "claude" : "gpt"] += r.cost * w;
-    byDay.set(r.day, d);
+    byDay.set(r.day, (byDay.get(r.day) || 0) + r.cost * w);
   }
   return {
     don_vi: "USD",
     ban: site ?? "tất cả",
-    ngay: [...byDay.entries()].map(([day, d]) => ({
+    ngay: [...byDay.entries()].map(([day, tong]) => ({
       ngay: day,
-      gpt: r2(d.gpt),
-      claude: r2(d.claude),
-      tong: r2(d.gpt + d.claude),
-      ...(price
-        ? { thuc_nhan: r2((price.gpt != null ? (d.gpt * price.gpt) / rate : 0) + (price.claude != null ? (d.claude * price.claude) / rate : 0)) }
-        : {}),
+      tong: r2(tong),
+      ...(price != null ? { thuc_nhan: r2((tong * price) / rate) } : {}),
     })),
   };
 }
 
 const TOOLS = [
-  { name: "tong_quan", description: "Tổng chi phí hôm nay, ước tính mỗi giờ, tổng mọi ngày và thực nhận, tách GPT/Claude. Kèm số key, key lỗi, số bàn.", input_schema: { type: "object", properties: {} } },
+  { name: "tong_quan", description: "Tổng chi phí hôm nay, ước tính mỗi giờ, tổng mọi ngày và thực nhận. Kèm số key, key lỗi, số bàn.", input_schema: { type: "object", properties: {} } },
   {
     name: "xem_ban",
     description: "Danh sách bàn (website bán API, vd abc.com): giá bán tệ, chi phí, thực nhận, các key đang chạy. Có thể lọc theo tên/tên miền.",
@@ -199,18 +175,17 @@ const TOOLS = [
   },
   {
     name: "xem_key",
-    description: "Danh sách key API: loại (gpt/claude), endpoint, region, trạng thái, lỗi, deployment, chi phí, thuộc bàn nào. Có thể lọc theo tên/endpoint/region.",
+    description: "Danh sách key API: endpoint, region, trạng thái, lỗi, deployment, chi phí, thuộc bàn nào. Có thể lọc theo tên/endpoint/region.",
     input_schema: { type: "object", properties: { loc: { type: "string" } } },
   },
   {
     name: "chi_phi_theo_ngay",
-    description: "Chi phí từng ngày (USD, ngày theo UTC) trong N ngày gần nhất, tách GPT/Claude. Lọc theo bàn thì kèm thực nhận từng ngày.",
+    description: "Chi phí từng ngày (USD, ngày theo UTC) trong N ngày gần nhất. Lọc theo bàn thì kèm thực nhận từng ngày.",
     input_schema: {
       type: "object",
       properties: {
         so_ngay: { type: "integer", description: "Mặc định 7, tối đa 90" },
         ban: { type: "string", description: "Tên hoặc tên miền bàn" },
-        loai: { type: "string", enum: ["gpt", "claude"] },
       },
     },
   },
@@ -244,10 +219,10 @@ const history = (g.__akmAiHistory ??= new Map());
 
 const SYSTEM = () =>
   [
-    "Bạn là trợ lý trong bot Telegram của Key Manager, web quản lý key API Azure AI Foundry (GPT và Claude) của một nhóm bán API.",
+    "Bạn là trợ lý trong bot Telegram của Key Manager, web quản lý key API Azure AI Foundry (GPT) của một nhóm bán API.",
     "Luôn trả lời bằng tiếng Việt, ngắn gọn, dễ đọc trên điện thoại. Không dùng Markdown (không **, #, bảng); xuống dòng và dấu • là đủ.",
     "Khi câu hỏi cần số liệu, gọi công cụ để lấy, không đoán. Tiền ghi dạng $12.34.",
-    "Thuật ngữ: 'bàn' = website bán API (vd abc.com). 'Thực nhận' = chi phí × giá bàn (tệ cho mỗi $1) ÷ tỉ giá (tệ/$). Giá GPT và Claude của mỗi bàn tách riêng.",
+    "Thuật ngữ: 'bàn' = website bán API (vd abc.com). 'Thực nhận' = chi phí × giá bàn (tệ cho mỗi $1) ÷ tỉ giá (tệ/$).",
     "Số liệu chi phí Azure thường chậm vài giờ; 'hôm nay' tính theo ngày UTC.",
     "Bạn chỉ đọc được số liệu và làm mới số liệu. Nếu được nhờ thêm/sửa/xoá key, bàn, tài khoản, hãy nói người dùng làm trên web https://duckpheai.com.",
     `Giờ hiện tại (Việt Nam): ${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 16).replace("T", " ")}.`,
@@ -263,48 +238,49 @@ export async function askAi(chatId: number, text: string, onWorking?: () => void
   if (!target) {
     return getAiSetting() === "off"
       ? "Trợ lý AI đang tắt. Dùng lệnh /chiphi, /ban, /key, /capnhat, hoặc bật lại trong Cài đặt trên web."
-      : "Chưa có deployment Claude nào để bot dùng. Hãy deploy 1 model Claude (vd Sonnet) trong tab Tài khoản Azure, hoặc chọn model trong Cài đặt → Bot Telegram.";
+      : "Chưa có deployment GPT nào để bot dùng. Hãy deploy 1 model GPT trong tab Tài khoản Azure, hoặc chọn model trong Cài đặt → Bot Telegram.";
   }
   const key = keysRepo.get(target.keyId);
   if (!key) return "Key dùng cho trợ lý AI không còn. Chọn lại model trong Cài đặt → Bot Telegram.";
   const apiKey = keysRepo.secret(key.id);
-  const url = `${normalizeEndpoint(key.endpoint)}/anthropic/v1/messages`;
+  const url = `${normalizeEndpoint(key.endpoint)}/openai/deployments/${encodeURIComponent(target.deployment)}/chat/completions?api-version=2024-10-21`;
 
   const past = history.get(chatId) || [];
-  const msgs: Msg[] = [...past, { role: "user", content: text }];
+  const oaTools = TOOLS.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.input_schema } }));
+  const msgs: any[] = [{ role: "system", content: SYSTEM() }, ...past, { role: "user", content: text }];
 
   for (let step = 0; step < 6; step++) {
     const res = await fetch(url, {
       method: "POST",
-      headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({ model: target.deployment, max_tokens: 1500, system: SYSTEM(), tools: TOOLS, messages: msgs }),
+      headers: { "api-key": apiKey, "content-type": "application/json" },
+      body: JSON.stringify({ messages: msgs, tools: oaTools, max_completion_tokens: 1500 }),
       signal: AbortSignal.timeout(90_000),
       cache: "no-store",
     });
     if (!res.ok) {
       const body = (await res.text()).slice(0, 300);
-      throw new Error(`Claude (${target.deployment}) lỗi ${res.status}: ${body}`);
+      throw new Error(`GPT (${target.deployment}) lỗi ${res.status}: ${body}`);
     }
-    const j = (await res.json()) as { content: any[]; stop_reason: string };
-    msgs.push({ role: "assistant", content: j.content });
-    if (j.stop_reason !== "tool_use") {
-      const answer = j.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
-      // Chỉ nhớ câu hỏi + câu trả lời (không lưu kết quả công cụ), giữ 10 lượt gần nhất.
+    const j = (await res.json()) as { choices: { message: any; finish_reason: string }[] };
+    const m = j.choices?.[0]?.message;
+    if (!m) throw new Error("GPT không trả lời.");
+    msgs.push(m);
+    const calls = m.tool_calls as { id: string; function: { name: string; arguments: string } }[] | undefined;
+    if (!calls || !calls.length) {
+      const answer = String(m.content || "").trim();
       history.set(chatId, [...past, { role: "user", content: text }, { role: "assistant", content: answer || "..." }].slice(-20));
       return answer || "(không có câu trả lời)";
     }
-    const results = [];
-    for (const b of j.content.filter((b) => b.type === "tool_use")) {
-      if (b.name === "cap_nhat") onWorking?.();
+    for (const call of calls) {
+      if (call.function.name === "cap_nhat") onWorking?.();
       let out: unknown;
       try {
-        out = await runTool(b.name, b.input || {});
+        out = await runTool(call.function.name, JSON.parse(call.function.arguments || "{}"));
       } catch (e) {
         out = { loi: (e as Error).message };
       }
-      results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out) });
+      msgs.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out) });
     }
-    msgs.push({ role: "user", content: results });
   }
   return "Câu hỏi này cần quá nhiều bước, bạn hỏi cụ thể hơn giúp mình nhé.";
 }

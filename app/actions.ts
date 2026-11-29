@@ -10,7 +10,7 @@ import { refreshAll, refreshKeys } from "@/lib/refresh";
 import { sitesRepo } from "@/lib/sites";
 import { setSetting } from "@/lib/costs";
 import { renameConnection, importKeysFromAccount } from "@/lib/accounts";
-import { createAiResource, deployModel, quickCreateResource } from "@/lib/azureManage";
+import { createAiResource, deployModel, quickCreateResource, deployPreset } from "@/lib/azureManage";
 import { tokenForConnection } from "@/lib/azureAuth";
 import { setAiSetting } from "@/lib/botAi";
 import { checkToken, setBotToken, newLinkCode, unlinkChat, linkedChats, notifyAll, costText } from "@/lib/telegram";
@@ -438,6 +438,27 @@ export async function deployModelAction(connectionId: number, accountId: string,
     return {
       ok: `Đã triển khai ${input.deploymentName}.${r.added.length ? ` Đã tự thêm ${r.added.length} key mới.` : ""}${r.noPermission ? " Không lấy được key (cần quyền Owner/Contributor)." : ""}`,
     };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export type PresetState = { ok?: string; error?: string; deployed?: string[]; skipped?: { label: string; reason: string }[] };
+
+/** Triển khai cả bộ model dựng sẵn của region vào 1 resource, rồi tự thêm key. */
+export async function deployPresetAction(connectionId: number, accountId: string, _: PresetState, form: FormData): Promise<PresetState> {
+  const user = await requireOwner("connections", connectionId);
+  const location = str(form, "location");
+  try {
+    const token = await tokenForConnection(connectionId);
+    const r = await deployPreset(token, accountId, location);
+    audit(user.id, "azure.deploy_preset", `${accountId} ${r.deployed.length}/${r.deployed.length + r.skipped.length}`);
+    const imp = await importKeysFromAccount(connectionId, user.id, accountId);
+    const ids = keysRepo.list().filter((k) => k.resource_id?.toLowerCase() === accountId.toLowerCase()).map((k) => k.id);
+    await refreshKeys([...new Set([...imp.added, ...ids])]);
+    revalidatePath("/");
+    revalidatePath(`/accounts/${connectionId}`);
+    return { ok: `Đã triển khai ${r.deployed.length} model.`, deployed: r.deployed, skipped: r.skipped };
   } catch (e) {
     return { error: (e as Error).message };
   }

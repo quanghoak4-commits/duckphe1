@@ -46,8 +46,7 @@ export default async function SitePage({ params, searchParams }: { params: Promi
           <div className="label">Thực nhận{tag}</div>
           <div className="value" style={{ color: "var(--ok)" }}>{fmtUsd(rec.total)}</div>
           <div className="hint">
-            {filter !== "claude" && site.price_cny != null && <div>GPT: {fmtUsd(site.cost.gpt.total)} × {site.price_cny} ÷ {rate} = {fmtUsd(site.received.gpt.total)}</div>}
-            {filter !== "gpt" && site.price_claude_cny != null && <div>Claude: {fmtUsd(site.cost.claude.total)} × {site.price_claude_cny} ÷ {rate} = {fmtUsd(site.received.claude.total)}</div>}
+            {site.price_cny != null && <div>{fmtUsd(site.cost.all.total)} × {site.price_cny} ÷ {rate} = {fmtUsd(site.received.all.total)}</div>}
           </div>
         </div>
       </div>

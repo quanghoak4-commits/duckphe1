@@ -1,21 +1,7 @@
-import Link from "next/link";
-
-export type Filter = "all" | "gpt" | "claude";
-export const parseFilter = (p?: string): Filter => (p === "gpt" || p === "claude" ? p : "all");
-export const filterLabel = (f: Filter) => (f === "all" ? "Tất cả" : f === "gpt" ? "GPT" : "Claude");
-
-export function ProviderTabs({ base, current, counts, extra = {} }: { base: string; current: Filter; counts?: Partial<Record<Filter, number>>; extra?: Record<string, string | undefined> }) {
-  const href = (p: Filter) => {
-    const q = new URLSearchParams(Object.entries({ ...extra, p: p === "all" ? undefined : p }).filter(([, v]) => v) as [string, string][]).toString();
-    return q ? `${base}?${q}` : base;
-  };
-  return (
-    <div className="tabs">
-      {(["all", "gpt", "claude"] as Filter[]).map((p) => (
-        <Link key={p} href={href(p)} className={current === p ? "active" : ""}>
-          {filterLabel(p)}{counts?.[p] != null && <span className="faint"> {counts[p]}</span>}
-        </Link>
-      ))}
-    </div>
-  );
+// Web chỉ còn GPT: không hiện tab GPT/Claude nữa. Giữ kiểu "all" để các trang dùng chung một chế độ.
+export type Filter = "all";
+export const parseFilter = (_p?: string): Filter => "all";
+export const filterLabel = (_f: Filter) => "Tất cả";
+export function ProviderTabs(_: { base: string; current: Filter; counts?: Partial<Record<string, number>>; extra?: Record<string, string | undefined> }) {
+  return null;
 }

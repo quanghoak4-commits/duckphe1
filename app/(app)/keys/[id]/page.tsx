@@ -63,7 +63,7 @@ export default async function KeyPage({ params }: { params: Promise<{ id: string
             <summary>Sửa key</summary>
             <form action={updateKeyAction.bind(null, id)}>
               <div className="field"><label>Loại mô hình</label>
-                <select name="provider" defaultValue={k.provider}><option value="gpt">GPT (Azure OpenAI)</option><option value="claude">Claude</option></select>
+                <input type="hidden" name="provider" value="gpt" /><span className="faint">GPT (Azure OpenAI)</span>
               </div>
               <div className="field"><label>Tên gợi nhớ</label><input name="label" defaultValue={k.label} /></div>
               <div className="field"><label>Endpoint</label><input name="endpoint" defaultValue={k.endpoint} required /></div>

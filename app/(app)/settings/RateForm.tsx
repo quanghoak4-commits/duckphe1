@@ -16,7 +16,7 @@ export default function RateForm({ rate }: { rate: number }) {
         </div>
         <SubmitButton>Lưu</SubmitButton>
       </div>
-      <p className="faint small" style={{ marginBottom: 0 }}>Tỉ giá dùng chung cho cả GPT và Claude. Giá bàn GPT và Claude nhập riêng ở từng website. Ví dụ bàn GPT giá 2 tệ, chi tiêu 10 $: thực nhận = 10 × 2 ÷ {rate} = {(20 / rate).toFixed(2)} $</p>
+      <p className="faint small" style={{ marginBottom: 0 }}>Giá bàn nhập riêng ở từng website. Ví dụ bàn giá 2 tệ, chi tiêu 10 $: thực nhận = 10 × 2 ÷ {rate} = {(20 / rate).toFixed(2)} $</p>
     </form>
   );
 }

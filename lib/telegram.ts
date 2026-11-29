@@ -102,9 +102,7 @@ export function costText(): string {
     `<b>${label}</b>\nHôm nay: ${fmtUsd(c.today)} · ~${fmtUsd(c.hour)}/giờ\nTổng: ${fmtUsd(c.total)} · Thực nhận: ${fmtUsd(r)}`;
   return [
     "💰 <b>Chi phí</b>",
-    line("Tất cả", sum(), rec("all")),
-    line("GPT", sum("gpt"), rec("gpt")),
-    line("Claude", sum("claude"), rec("claude")),
+    line("Tổng", sum(), rec("all")),
     `<i>Tỉ giá ${cnyPerUsd()} tệ = 1 $. Số liệu Azure chậm vài giờ.</i>`,
   ].join("\n\n");
 }
@@ -120,9 +118,9 @@ export function sitesText(filter?: string): string {
   return sites
     .map((s) => {
       const head = `🖥 <b>${esc(s.name)}</b>${s.domain && s.domain !== s.name ? ` (${esc(s.domain)})` : ""}`;
-      const price = [s.price_cny != null ? `GPT ${s.price_cny} tệ` : null, s.price_claude_cny != null ? `Claude ${s.price_claude_cny} tệ` : null].filter(Boolean).join(" · ");
+      const price = s.price_cny != null ? `${s.price_cny} tệ` : "";
       const body = `Hôm nay: ${fmtUsd(s.cost.all.today)} · Tổng: ${fmtUsd(s.cost.all.total)}\nThực nhận: <b>${fmtUsd(s.received.all.total)}</b>${price ? `\nGiá: ${price}` : ""}`;
-      const keys = filter ? "\n" + s.keys.map((k) => `• ${esc(k.label || `Key #${k.id}`)} [${k.provider === "claude" ? "Claude" : "GPT"}]: ${fmtUsd(k.siteCost.total)}${k.status === "error" ? " ⚠️" : ""}`).join("\n") : "";
+      const keys = filter ? "\n" + s.keys.map((k) => `• ${esc(k.label || `Key #${k.id}`)}: ${fmtUsd(k.siteCost.total)}${k.status === "error" ? " ⚠️" : ""}`).join("\n") : "";
       return `${head}\n${body}${keys}`;
     })
     .join("\n\n");
@@ -141,7 +139,7 @@ const HELP = [
   "Cứ nhắn bình thường, vd: <i>hôm nay tiêu bao nhiêu?</i>, <i>bàn abc.com thực nhận được bao nhiêu?</i>, <i>key nào đang lỗi?</i>",
   "",
   "<b>Hoặc dùng lệnh:</b>",
-  "/chiphi – chi phí hôm nay, theo giờ, tổng và thực nhận (GPT/Claude)",
+  "/chiphi – chi phí hôm nay, theo giờ, tổng và thực nhận",
   "/ban – danh sách bàn",
   "/ban tên – chi tiết 1 bàn",
   "/key – trạng thái key, key lỗi",

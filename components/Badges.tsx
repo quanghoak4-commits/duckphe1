@@ -1,5 +1,6 @@
-export function ProviderPill({ provider }: { provider: string }) {
-  return <span className={`pill ${provider === "claude" ? "claude" : "gpt"}`}>{provider === "claude" ? "Claude" : "GPT"}</span>;
+// Web chỉ còn GPT nên không gắn nhãn provider nữa.
+export function ProviderPill(_: { provider?: string }) {
+  return null;
 }
 
 export function Status({ status }: { status: string }) {

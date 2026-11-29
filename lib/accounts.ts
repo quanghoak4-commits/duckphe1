@@ -46,9 +46,8 @@ export async function importKeysFromAccount(connectionId: number, userId: number
     } catch {
       /* bỏ qua resource không đọc được */
     }
-    const providers: Provider[] = [];
-    if (deps.some((d) => !isClaudeModel(d.model)) || (deps.length === 0 && acc.kind === "OpenAI")) providers.push("gpt");
-    if (deps.some((d) => isClaudeModel(d.model))) providers.push("claude");
+    // Web chỉ còn GPT: chỉ thêm key GPT.
+    const providers: Provider[] = ["gpt"];
     const todo = providers.filter((p) => {
       const ep = pickEndpoint(acc, p);
       return ep && !exists(hostOf(ep), p);

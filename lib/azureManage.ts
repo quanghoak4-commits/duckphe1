@@ -117,6 +117,59 @@ export async function listAvailableModels(token: string, subscriptionId: string,
   return out.sort((a, b) => a.provider.localeCompare(b.provider) || a.name.localeCompare(b.name) || b.version.localeCompare(a.version));
 }
 
+/** Bộ model dựng sẵn cho từng region. Mỗi mục: nhãn hiển thị + token để khớp với model Azure thật. */
+export type Preset = { label: string; deploymentName: string; version: string; codename: string };
+export const PRESETS: Record<string, Preset[]> = {
+  eastus2: [
+    { label: "GPT 5.6 Sol", deploymentName: "gpt-5.6-sol", version: "5.6", codename: "sol" },
+    { label: "GPT 5.6 Luna", deploymentName: "gpt-5.6-luna", version: "5.6", codename: "luna" },
+    { label: "GPT 5.6 Terra", deploymentName: "gpt-5.6-terra", version: "5.6", codename: "terra" },
+    { label: "GPT 6 Astra", deploymentName: "gpt-6-astra", version: "6", codename: "astra" },
+    { label: "GPT 6 Sol", deploymentName: "gpt-6-sol", version: "6", codename: "sol" },
+    { label: "GPT 6 Luna", deploymentName: "gpt-6-luna", version: "6", codename: "luna" },
+    { label: "GPT 6.1 Sol", deploymentName: "gpt-6.1-sol", version: "6.1", codename: "sol" },
+  ],
+  swedencentral: [
+    { label: "GPT 6.2 Astra", deploymentName: "gpt-6.2-astra", version: "6.2", codename: "astra" },
+    { label: "GPT 6.2 Sol", deploymentName: "gpt-6.2-sol", version: "6.2", codename: "sol" },
+  ],
+};
+
+const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9.]/g, "");
+/** Tìm model Azure khớp 1 preset: tên model chứa codename và đúng số phiên bản. */
+function matchModel(models: AvailableModel[], p: Preset): AvailableModel | undefined {
+  // Khớp theo "gpt<version><codename>" (vd gpt6sol, gpt5.6sol) để version phải đúng, không nhầm 6 với 5.6.
+  const want = norm(`gpt ${p.version} ${p.codename}`);
+  return models.find((m) => m.provider === "gpt" && (norm(m.name).includes(want) || norm(`${m.name}${m.version}`).includes(want)));
+}
+
+export type PresetResult = { deployed: string[]; skipped: { label: string; reason: string }[] };
+
+/** Triển khai cả bộ model của region vào 1 resource. Model nào Azure không có thì bỏ qua và ghi lại. */
+export async function deployPreset(token: string, accountId: string, location: string): Promise<PresetResult> {
+  const preset = PRESETS[location];
+  if (!preset) throw new AzureError("Region này không có bộ model dựng sẵn.");
+  const sub = accountId.split("/")[2];
+  const models = await listAvailableModels(token, sub, location);
+  const deployed: string[] = [];
+  const skipped: { label: string; reason: string }[] = [];
+  for (const p of preset) {
+    const m = matchModel(models, p);
+    if (!m) {
+      skipped.push({ label: p.label, reason: "Azure không có model này trong region" });
+      continue;
+    }
+    const sku = m.skus.find((s) => /GlobalStandard/i.test(s.name)) || m.skus.find((s) => /Standard/i.test(s.name)) || m.skus[0];
+    try {
+      await deployModel(token, accountId, { deploymentName: p.deploymentName, format: m.format, model: m.name, version: m.version, sku: sku.name, capacity: sku.defaultCapacity });
+      deployed.push(`${p.label} → ${m.name} ${m.version}`);
+    } catch (e) {
+      skipped.push({ label: p.label, reason: (e as Error).message.slice(0, 140) });
+    }
+  }
+  return { deployed, skipped };
+}
+
 /** Triển khai 1 model vào resource. capacity tính theo đơn vị 1.000 TPM với GPT. */
 export async function deployModel(
   token: string,
