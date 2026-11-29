@@ -22,7 +22,7 @@ const asProvider = (v: unknown): Provider => (v === "claude" ? "claude" : "gpt")
 // ───── Đăng nhập ─────
 export async function loginAction(_: unknown, form: FormData) {
   const ok = await login(str(form, "email"), String(form.get("password") ?? ""));
-  if (!ok) return { error: "Email hoặc mật khẩu không đúng." };
+  if (!ok) return { error: "Tên đăng nhập hoặc mật khẩu không đúng." };
   redirect("/");
 }
 
@@ -151,7 +151,7 @@ export async function addUserAction(_: UserState, form: FormData): Promise<UserS
   const email = str(form, "email").toLowerCase();
   const password = String(form.get("password") ?? "");
   const role = str(form, "role") === "admin" ? "admin" : "member";
-  if (!email.includes("@")) return { error: "Email không hợp lệ." };
+  if (!/^[a-z0-9._@+-]{3,100}$/.test(email)) return { error: "Tên đăng nhập/email chỉ gồm chữ, số và . _ @ + - (ít nhất 3 ký tự)." };
   if (password.length < 8) return { error: "Mật khẩu cần ít nhất 8 ký tự." };
   try {
     getDb()

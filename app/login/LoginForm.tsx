@@ -8,8 +8,8 @@ export default function LoginForm() {
   return (
     <form action={action}>
       {state?.error && <div className="alert error">{state.error}</div>}
-      <div className="field"><label>Email</label><input name="email" type="email" required autoFocus /></div>
-      <div className="field"><label>Mật khẩu</label><input name="password" type="password" required /></div>
+      <div className="field"><label>Email hoặc tên đăng nhập</label><input name="email" type="text" autoComplete="username" required autoFocus /></div>
+      <div className="field"><label>Mật khẩu</label><input name="password" type="password" autoComplete="current-password" required /></div>
       <SubmitButton pendingText="Đang đăng nhập...">Đăng nhập</SubmitButton>
     </form>
   );
