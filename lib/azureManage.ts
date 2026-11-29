@@ -232,10 +232,12 @@ export async function shrinkOldDeployments(
 
 export type PresetResult = { deployed: string[]; skipped: { label: string; reason: string }[]; shrunk?: string[] };
 
-/** Triển khai cả bộ model của region vào 1 resource. Model nào Azure không có thì bỏ qua và ghi lại. */
-export async function deployPreset(token: string, accountId: string, location: string): Promise<PresetResult> {
-  const preset = PRESETS[location];
+/** Triển khai bộ model của region vào 1 resource. only = chỉ triển khai các deploymentName này (bỏ trống = cả bộ). */
+export async function deployPreset(token: string, accountId: string, location: string, only?: string[]): Promise<PresetResult> {
+  let preset = PRESETS[location];
   if (!preset) throw new AzureError("Region này không có bộ model dựng sẵn.");
+  if (only && only.length) preset = preset.filter((p) => only.includes(p.deploymentName));
+  if (!preset.length) throw new AzureError("Chưa chọn model nào để triển khai.");
   const sub = accountId.split("/")[2];
   const models = await listAvailableModels(token, sub, location);
   const deployed: string[] = [];

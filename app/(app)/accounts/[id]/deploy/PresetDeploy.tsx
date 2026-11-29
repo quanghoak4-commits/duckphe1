@@ -5,12 +5,13 @@ import { SubmitButton } from "@/components/SubmitButton";
 
 const REGION_LABEL: Record<string, string> = { eastus2: "US East 2", swedencentral: "Sweden Central" };
 
-/** Nút triển khai sẵn cả bộ model của region. */
+/** Nút triển khai sẵn cả bộ model của region (giữ nguyên, bấm 1 phát tạo hết). */
 export default function PresetDeploy({ connectionId, accountId, location, count }: { connectionId: number; accountId: string; location: string; count: number }) {
   const [state, action] = useActionState<PresetState, FormData>(deployPresetAction.bind(null, connectionId, accountId), {});
   return (
     <form action={action} className="card" style={{ marginBottom: 16 }}>
       <input type="hidden" name="location" value={location} />
+      <input type="hidden" name="mode" value="all" />
       {state.error && <div className="alert error">{state.error}</div>}
       {state.ok && <div className="alert ok">{state.ok}</div>}
       {state.deployed && state.deployed.length > 0 && (

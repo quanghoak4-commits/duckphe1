@@ -469,9 +469,12 @@ export type PresetState = { ok?: string; error?: string; deployed?: string[]; sk
 export async function deployPresetAction(connectionId: number, accountId: string, _: PresetState, form: FormData): Promise<PresetState> {
   const user = await requireOwner("connections", connectionId);
   const location = str(form, "location");
+  const mode = str(form, "mode");
+  const picked = form.getAll("models").map((x) => String(x)).filter(Boolean);
   try {
     const token = await tokenForConnection(connectionId);
-    const r = await deployPreset(token, accountId, location);
+    const only = mode === "all" ? undefined : picked;
+    const r = await deployPreset(token, accountId, location, only);
     audit(user.id, "azure.deploy_preset", `${accountId} ${r.deployed.length}/${r.deployed.length + r.skipped.length}`);
     const imp = await importKeysFromAccount(connectionId, user.id, accountId);
     const ids = keysRepo.list().filter((k) => k.resource_id?.toLowerCase() === accountId.toLowerCase()).map((k) => k.id);

@@ -7,6 +7,7 @@ import { listCognitiveAccounts, listArmDeployments, type ArmAccount, type Detect
 import { listAvailableModels, type AvailableModel, PRESETS, getQuotaTier, tierLabel } from "@/lib/azureManage";
 import DeployForm from "./DeployForm";
 import PresetDeploy from "./PresetDeploy";
+import CustomDeploy from "./CustomDeploy";
 import Deployments from "./Deployments";
 import DeleteResource from "./DeleteResource";
 
@@ -71,6 +72,7 @@ export default async function DeployPage({ params, searchParams }: { params: Pro
           {deps.length > 0 && <Deployments connectionId={id} accountId={selected.id} deps={deps.map((d) => ({ name: d.name, model: d.model ?? null, modelVersion: d.modelVersion ?? null, tpm: d.tpm ?? null }))} />}
           <h2>2. Model</h2>
           {PRESETS[selected.location] && <PresetDeploy connectionId={id} accountId={selected.id} location={selected.location} count={PRESETS[selected.location].length} />}
+          {PRESETS[selected.location] && <CustomDeploy connectionId={id} accountId={selected.id} location={selected.location} presets={PRESETS[selected.location].map((p) => ({ label: p.label, deploymentName: p.deploymentName }))} />}
           {models.length === 0 ? <div className="card muted">Region {selected.location} không có model GPT nào triển khai được.</div> : (
             <details className="card"><summary>Triển khai thủ công từng model</summary>
               <div style={{ marginTop: 12 }}><DeployForm connectionId={id} accountId={selected.id} models={models} /></div>
