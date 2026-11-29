@@ -232,8 +232,15 @@ export async function shrinkOldDeployments(
 
 export type PresetResult = { deployed: string[]; skipped: { label: string; reason: string }[]; shrunk?: string[] };
 
-/** Triển khai bộ model của region vào 1 resource. only = chỉ triển khai các deploymentName này (bỏ trống = cả bộ). */
-export async function deployPreset(token: string, accountId: string, location: string, only?: string[]): Promise<PresetResult> {
+export type SkuKind = "global" | "datazone";
+/** Chọn SKU theo ý người dùng: GlobalStandard hoặc DataZoneStandard. */
+function pickSku(skus: AvailableModel["skus"], kind: SkuKind) {
+  if (kind === "datazone") return skus.find((s) => /DataZone.*Standard/i.test(s.name)) || skus.find((s) => /DataZone/i.test(s.name));
+  return skus.find((s) => /GlobalStandard/i.test(s.name)) || skus.find((s) => /^Standard$/i.test(s.name));
+}
+
+/** Triển khai bộ model của region vào 1 resource. only = chỉ triển khai các deploymentName này (bỏ trống = cả bộ). skuKind = global/datazone. */
+export async function deployPreset(token: string, accountId: string, location: string, only?: string[], skuKind: SkuKind = "global"): Promise<PresetResult> {
   let preset = PRESETS[location];
   if (!preset) throw new AzureError("Region này không có bộ model dựng sẵn.");
   if (only && only.length) preset = preset.filter((p) => only.includes(p.deploymentName));
@@ -242,13 +249,15 @@ export async function deployPreset(token: string, accountId: string, location: s
   const models = await listAvailableModels(token, sub, location);
   const deployed: string[] = [];
   const skipped: { label: string; reason: string }[] = [];
+  const kindLabel = skuKind === "datazone" ? "DataZone" : "Global";
 
   // Khớp trước các model sắp triển khai để biết tên model + sku.
   const plan: { p: Preset; m: AvailableModel; sku: { name: string; defaultCapacity: number; maxCapacity: number } }[] = [];
   for (const p of preset) {
     const m = matchModel(models, p);
     if (!m) { skipped.push({ label: p.label, reason: "Azure không có model này trong region" }); continue; }
-    const sku = m.skus.find((s) => /GlobalStandard/i.test(s.name)) || m.skus.find((s) => /Standard/i.test(s.name)) || m.skus[0];
+    const sku = pickSku(m.skus, skuKind);
+    if (!sku) { skipped.push({ label: p.label, reason: `Model này không có SKU ${kindLabel} trong region` }); continue; }
     plan.push({ p, m, sku });
   }
 

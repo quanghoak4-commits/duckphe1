@@ -31,6 +31,11 @@ export default function CustomDeploy({ connectionId, accountId, location, preset
         <ul className="small" style={{ margin: "4px 0", color: "var(--err)" }}>{state.skipped.map((d, i) => <li key={i}>✕ {d.label}: {d.reason}</li>)}</ul>
       )}
 
+      <div className="row" style={{ gap: 16, marginBottom: 10 }}>
+        <label style={{ cursor: "pointer" }}><input type="radio" name="sku" value="global" defaultChecked style={{ marginRight: 6 }} />Global Standard</label>
+        <label style={{ cursor: "pointer" }}><input type="radio" name="sku" value="datazone" style={{ marginRight: 6 }} />Data Zone Standard</label>
+      </div>
+
       <div className="row" style={{ gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
         {presets.map((p) => (
           <label key={p.deploymentName} className={`btn${picked.includes(p.deploymentName) ? " primary" : ""}`} style={{ cursor: "pointer", userSelect: "none" }}>

@@ -20,6 +20,10 @@ export default function PresetDeploy({ connectionId, accountId, location, count 
       {state.skipped && state.skipped.length > 0 && (
         <ul className="small" style={{ margin: "4px 0", color: "var(--err)" }}>{state.skipped.map((d, i) => <li key={i}>✕ {d.label}: {d.reason}</li>)}</ul>
       )}
+      <div className="row" style={{ gap: 16, marginBottom: 10 }}>
+        <label style={{ cursor: "pointer" }}><input type="radio" name="sku" value="global" defaultChecked style={{ marginRight: 6 }} />Global Standard</label>
+        <label style={{ cursor: "pointer" }}><input type="radio" name="sku" value="datazone" style={{ marginRight: 6 }} />Data Zone Standard</label>
+      </div>
       <div className="row" style={{ alignItems: "center" }}>
         <SubmitButton className="primary" pendingText="Đang triển khai (vài phút)...">Triển khai sẵn bộ model {REGION_LABEL[location] || location} ({count} model)</SubmitButton>
         <span className="faint small">Deploy nhanh toàn bộ model của region này. Model Azure không có sẽ bị bỏ qua.</span>
