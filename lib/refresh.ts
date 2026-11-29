@@ -42,7 +42,12 @@ async function loadConnections(): Promise<ConnCtx[]> {
       }
       out.push({ id: c.id, token, accounts });
     } catch (e) {
-      connectionsRepo.setStatus(c.id, "error", (e as Error).message);
+      const msg = (e as Error).message;
+      // Lỗi đăng nhập = vấn đề TÀI KHOẢN (đổi mật khẩu / bị khoá), khác với subscription chết ở trên.
+      const friendly = /invalid_grant|AADSTS|password|MFA|locked|lock|unauthorized|forbidden|401|403|interaction_required|expired/i.test(msg)
+        ? "Tài khoản lỗi (đổi mật khẩu hoặc bị khoá)."
+        : msg;
+      connectionsRepo.setStatus(c.id, "error", friendly);
     }
   }
   return out;
