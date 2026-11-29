@@ -15,6 +15,7 @@ ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 DATABASE_PATH=/app/data/app.d
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/scripts ./scripts
+COPY --from=build /app/node_modules/bcryptjs ./node_modules/bcryptjs
 RUN mkdir -p /app/data && chown -R node:node /app
 USER node
 EXPOSE 3000
