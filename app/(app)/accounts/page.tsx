@@ -58,7 +58,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
       ) : (
         <div className="table"><div className="table-scroll">
           <table>
-            <thead><tr><th>Tài khoản</th>{isAdmin && <th>Người thêm</th>}<th>Tier</th><th className="num">Key</th><th className="num">Hôm nay</th><th className="num">Chi phí tổng</th><th>Trạng thái</th><th>Cập nhật lúc</th></tr></thead>
+            <thead><tr><th>Tài khoản</th><th>Tier</th><th className="num">Key</th><th className="num">Hôm nay</th><th className="num">Chi phí tổng</th><th>Trạng thái</th><th>Cập nhật lúc</th></tr></thead>
             <tbody>
               {accounts.map((a) => (
                 <tr key={a.id} className="link">
@@ -66,9 +66,9 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
                     <Link href={`/accounts/${a.id}`}>
                       <div className="name">{a.name}{a.tier_upgraded_at && Date.now() - Date.parse(a.tier_upgraded_at + "Z") < 2 * 86400_000 && <span className="pill" style={{ fontSize: 11, fontWeight: 700, marginLeft: 8, padding: "2px 8px", background: "rgba(16,185,129,.14)", color: "var(--ok, #059669)" }}>🔼 Vừa lên {a.tier?.replace(/^T/, "Tier ")}</span>}</div>
                       <div className="muted small">{a.auth_type === "user" ? a.account_email : `Service principal · ${a.client_id.slice(0, 8)}…`}</div>
+                      {isAdmin && <div className="faint small">do {a.owner_id != null && userById?.get(a.owner_id) ? userById.get(a.owner_id) : "—"} thêm</div>}
                     </Link>
                   </td>
-                  {isAdmin && <td className="small">{a.owner_id != null && userById?.get(a.owner_id) ? userById.get(a.owner_id) : <span className="muted">—</span>}</td>}
                   <td>{a.status === "error"
                     ? <span className="pill" title={a.last_error || "Tài khoản lỗi"} style={{ fontSize: 14, fontWeight: 700, padding: "3px 12px", whiteSpace: "nowrap", background: "rgba(220,38,38,.12)", color: "var(--err)" }}>{a.tier ? `${a.tier.replace(/^T/, "Tier ")} ⚠` : "Lỗi ⚠"}</span>
                     : a.tier ? <span className="pill gpt" style={{ fontSize: 14, fontWeight: 700, padding: "3px 12px", whiteSpace: "nowrap" }}>{a.tier.replace(/^T/, "Tier ")}</span> : <span className="muted">—</span>}</td>
