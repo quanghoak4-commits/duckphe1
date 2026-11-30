@@ -313,7 +313,7 @@ function availableCapacity(usages: { name: string; limit: number; current: numbe
 export async function deployMaxTpm(
   token: string,
   accountId: string,
-  m: { deploymentName: string; format: string; model: string; version: string; sku: string; maxCapacity: number; defaultCapacity: number; location: string; currentCapacity?: number },
+  m: { deploymentName: string; format: string; model: string; version: string; sku: string; maxCapacity: number; defaultCapacity: number; location: string; currentCapacity?: number; modelProviderData?: ModelProviderData },
 ): Promise<{ ok: boolean; capacity?: number; error?: string }> {
   const sub = accountId.split("/")[2];
   const usages = await getQuotaUsages(token, sub, m.location);
@@ -329,7 +329,7 @@ export async function deployMaxTpm(
   let lastErr = "";
   for (const cap of [...new Set(caps)].sort((a, b) => b - a)) {
     try {
-      await deployModel(token, accountId, { deploymentName: m.deploymentName, format: m.format, model: m.model, version: m.version, sku: m.sku, capacity: cap });
+      await deployModel(token, accountId, { deploymentName: m.deploymentName, format: m.format, model: m.model, version: m.version, sku: m.sku, capacity: cap, modelProviderData: m.modelProviderData });
       return { ok: true, capacity: cap };
     } catch (e) {
       lastErr = (e as Error).message;
@@ -390,20 +390,51 @@ async function regionOfAccount(token: string, accountId: string): Promise<string
   return acc.location;
 }
 
-/** Triển khai 1 model vào resource. capacity tính theo đơn vị 1.000 TPM với GPT. */
+export type ModelProviderData = { organizationName: string; countryCode: string; industry: string };
+
+/** Triển khai 1 model vào resource. capacity tính theo đơn vị 1.000 TPM với GPT.
+ *  Model Anthropic (Claude) cần modelProviderData + api-version preview; nếu deployment đang Failed thì xoá rồi tạo lại. */
 export async function deployModel(
   token: string,
   accountId: string,
-  input: { deploymentName: string; format: string; model: string; version: string; sku: string; capacity: number },
+  input: { deploymentName: string; format: string; model: string; version: string; sku: string; capacity: number; modelProviderData?: ModelProviderData },
 ) {
   if (!/^[A-Za-z0-9._-]{2,64}$/.test(input.deploymentName)) throw new AzureError("Tên deployment chỉ gồm chữ, số, dấu chấm, gạch ngang, gạch dưới.");
-  const path = `${accountId}/deployments/${encodeURIComponent(input.deploymentName)}?api-version=2024-10-01`;
-  await arm(token, path, {
-    method: "PUT",
-    body: JSON.stringify({
-      sku: { name: input.sku, capacity: input.capacity },
-      properties: { model: { format: input.format, name: input.model, version: input.version } },
-    }),
-  });
+  const isAnthropic = /anthropic/i.test(input.format);
+  const apiVersion = isAnthropic ? "2025-10-01-preview" : "2024-10-01";
+  const path = `${accountId}/deployments/${encodeURIComponent(input.deploymentName)}?api-version=${apiVersion}`;
+  const properties: Record<string, unknown> = { model: { format: input.format, name: input.model, version: input.version } };
+  if (isAnthropic) {
+    // Azure bắt buộc với model Anthropic. Mặc định hợp lý, có thể override qua input.
+    properties.modelProviderData = input.modelProviderData ?? { organizationName: "Duckphe", countryCode: "US", industry: "technology" };
+  }
+  const body = JSON.stringify({ sku: { name: input.sku, capacity: input.capacity }, properties });
+  const put = () => arm(token, path, { method: "PUT", body });
+  try {
+    await put();
+  } catch (e) {
+    const msg = (e as AzureError).message || "";
+    // Deployment cũ đang Failed: Azure yêu cầu xoá trước khi tạo lại.
+    if (/delete it before creating|already exists|Failed/i.test(msg)) {
+      await deleteDeployment(token, accountId, input.deploymentName).catch(() => {});
+      await waitDeleted(token, path);
+      await put();
+    } else {
+      throw e;
+    }
+  }
   await waitProvisioned(token, path);
+}
+
+/** Chờ 1 deployment biến mất hẳn (GET trả 404) sau khi xoá, trước khi tạo lại. */
+async function waitDeleted(token: string, path: string, timeoutMs = 120_000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      await arm(token, path);
+    } catch (e) {
+      if ((e as AzureError).status === 404) return;
+    }
+    await new Promise((res) => setTimeout(res, 3000));
+  }
 }

@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
   const token = req.headers.get("x-admin-token") || "";
   if (!secret || token !== secret) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
-  let body: { email?: string; location?: string; models?: string[]; skuKind?: string };
+  let body: { email?: string; location?: string; models?: string[]; skuKind?: string; modelProviderData?: { organizationName?: string; countryCode?: string; industry?: string } };
   try {
     body = await req.json();
   } catch {
@@ -26,6 +26,12 @@ export async function POST(req: NextRequest) {
   const location = (body.location || "eastus2").trim();
   const wantIds = (body.models || []).map((m) => String(m).trim()).filter(Boolean);
   const skuKind = body.skuKind === "datazone" ? "datazone" : "global";
+  // Azure bắt buộc với model Anthropic (Claude). Cho override, mặc định hợp lý.
+  const mpd = {
+    organizationName: body.modelProviderData?.organizationName || "Duckphe",
+    countryCode: (body.modelProviderData?.countryCode || "US").toUpperCase().slice(0, 2),
+    industry: (body.modelProviderData?.industry || "technology").toLowerCase(),
+  };
   if (!email || wantIds.length === 0) return NextResponse.json({ error: "Cần email và danh sách models." }, { status: 400 });
 
   const conn = connectionsRepo.list().find((c) => (c.account_email || "").toLowerCase() === email);
@@ -74,6 +80,7 @@ export async function POST(req: NextRequest) {
         maxCapacity: sku.maxCapacity,
         defaultCapacity: sku.defaultCapacity,
         location,
+        modelProviderData: mpd,
       });
       if (r.ok) deployed.push({ model: deploymentName, version: m.version, sku: sku.name, capacity: (r.capacity ?? 0) * 1000 });
       else failed.push({ model: id, reason: r.error || "deploy thất bại" });
