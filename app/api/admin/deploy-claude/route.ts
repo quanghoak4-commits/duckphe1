@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { connectionsRepo } from "@/lib/repo";
 import { tokenForConnection } from "@/lib/azureAuth";
 import { listCognitiveAccounts, listAccountKeys, pickEndpoint } from "@/lib/azure";
-import { quickCreateResource, listAvailableModels, deployMaxTpm } from "@/lib/azureManage";
+import { quickCreateResource, listAvailableModels, deployMaxTpm, shrinkOldDeployments } from "@/lib/azureManage";
 
 /**
  * Công cụ nội bộ (admin-only, KHÔNG hiển thị trên web): tạo resource và deploy các model Claude
@@ -50,9 +50,21 @@ export async function POST(req: NextRequest) {
     const available = await listAvailableModels(azToken, sub, location);
     const claude = available.filter((m) => m.provider === "claude");
 
-    const deployed: { model: string; version: string; sku: string; capacity: number }[] = [];
+    const deployed: { model: string; version: string; sku: string; capacity: number; shrunk?: string[] }[] = [];
     const failed: { model: string; reason: string }[] = [];
     const notAvailable: string[] = [];
+
+    const deployArgs = (deploymentName: string, m: (typeof claude)[number], skuName: string, maxCap: number, defCap: number) => ({
+      deploymentName,
+      format: m.format,
+      model: m.name,
+      version: m.version,
+      sku: skuName,
+      maxCapacity: maxCap,
+      defaultCapacity: defCap,
+      location,
+      modelProviderData: mpd,
+    });
 
     for (const id of wantIds) {
       const want = norm(id);
@@ -71,18 +83,14 @@ export async function POST(req: NextRequest) {
       }
       // Tên deployment: dùng đúng ID người dùng đưa (đã hợp lệ ký tự), tối đa 64.
       const deploymentName = id.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64);
-      const r = await deployMaxTpm(azToken, resourceId, {
-        deploymentName,
-        format: m.format,
-        model: m.name,
-        version: m.version,
-        sku: sku.name,
-        maxCapacity: sku.maxCapacity,
-        defaultCapacity: sku.defaultCapacity,
-        location,
-        modelProviderData: mpd,
-      });
-      if (r.ok) deployed.push({ model: deploymentName, version: m.version, sku: sku.name, capacity: (r.capacity ?? 0) * 1000 });
+      let r = await deployMaxTpm(azToken, resourceId, deployArgs(deploymentName, m, sku.name, sku.maxCapacity, sku.defaultCapacity));
+      let shrunk: string[] = [];
+      // Hết quota: làm như web — hạ mọi deployment Claude CÙNG MODEL ở resource/region khác về 1k để dồn quota cho resource đang làm, rồi kéo lại.
+      if (!r.ok && /quota|capacity|InsufficientQuota|exceed/i.test(r.error || "")) {
+        shrunk = await shrinkOldDeployments(azToken, [{ model: m.name, sku: sku.name }], { accountId: resourceId, name: deploymentName });
+        if (shrunk.length) r = await deployMaxTpm(azToken, resourceId, deployArgs(deploymentName, m, sku.name, sku.maxCapacity, sku.defaultCapacity));
+      }
+      if (r.ok) deployed.push({ model: deploymentName, version: m.version, sku: sku.name, capacity: (r.capacity ?? 0) * 1000, ...(shrunk.length ? { shrunk } : {}) });
       else failed.push({ model: id, reason: r.error || "deploy thất bại" });
     }
 

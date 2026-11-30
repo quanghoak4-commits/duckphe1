@@ -203,7 +203,7 @@ export async function shrinkOldDeployments(
   targets: { model: string; sku: string }[],
   except?: { accountId: string; name: string },
 ): Promise<string[]> {
-  const { listCognitiveAccounts, listArmDeployments } = await import("./azure");
+  const { listCognitiveAccounts, listArmDeployments, isClaudeModel } = await import("./azure");
   const wantModels = new Set(targets.map((t) => t.model.toLowerCase()));
   const shrunk: string[] = [];
   let accounts: Awaited<ReturnType<typeof listCognitiveAccounts>> = [];
@@ -219,7 +219,7 @@ export async function shrinkOldDeployments(
       try {
         await deployModel(token, acc.id, {
           deploymentName: d.name,
-          format: "OpenAI",
+          format: isClaudeModel(d.model) ? "Anthropic" : "OpenAI",
           model: d.model,
           version: d.modelVersion || "",
           sku: d.sku || "GlobalStandard",
