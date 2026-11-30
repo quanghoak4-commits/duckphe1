@@ -39,7 +39,7 @@ export async function logoutAction() {
 export type AddKeysState = { error?: string; added?: number };
 
 export async function addKeysAction(_: AddKeysState, form: FormData): Promise<AddKeysState> {
-  const user = await requireUser();
+  const user = await requireAdmin();
   const endpoints = form.getAll("endpoint").map(String);
   const keys = form.getAll("apiKey").map(String);
   const labels = form.getAll("label").map(String);
@@ -231,7 +231,7 @@ export async function changeOwnPasswordAction(_: UserState, form: FormData): Pro
 export type SiteState = { error?: string };
 
 export async function saveSiteAction(id: number | null, _: SiteState, form: FormData): Promise<SiteState> {
-  const user = id ? await requireOwner("sites", id) : await requireUser();
+  const user = id ? await requireOwner("sites", id) : await requireAdmin();
   const name = str(form, "name");
   const domain = str(form, "domain").replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
   if (!name && !domain) return { error: "Hãy điền tên hoặc domain của website." };

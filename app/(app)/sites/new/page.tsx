@@ -1,11 +1,11 @@
-import { requireUser } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { scopeOf } from "@/lib/owner";
 import { keysRepo } from "@/lib/repo";
 import { SiteForm } from "@/components/SiteForm";
 import { cnyPerUsd } from "@/lib/costs";
 
 export default async function NewSitePage() {
-  const user = await requireUser();
+  const user = await requireAdmin();
   const keys = keysRepo.list(scopeOf(user)).map((k) => ({ id: k.id, label: k.label, provider: k.provider, endpoint: k.endpoint }));
   return (
     <>

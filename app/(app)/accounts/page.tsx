@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { scopeOf } from "@/lib/owner";
 import { accountSummaries } from "@/lib/accounts";
+import { usersRepo } from "@/lib/repo";
 import { fmtTime, fmtUsd } from "@/lib/format";
 import { Status } from "@/components/Badges";
 import MicrosoftLogin from "./MicrosoftLogin";
@@ -16,6 +17,8 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   const q = await searchParams;
   const redirectMode = !!getWebApp();
   const accounts = accountSummaries(scopeOf(user));
+  // Admin thấy toàn bộ tài khoản Azure và biết mỗi tài khoản do user nào thêm.
+  const userById = isAdmin ? new Map(usersRepo.list().map((u) => [u.id, u.name || u.email])) : null;
   const total = accounts.reduce((s, a) => s + a.cost.total, 0);
   const today = accounts.reduce((s, a) => s + a.cost.today, 0);
 
@@ -55,7 +58,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
       ) : (
         <div className="table"><div className="table-scroll">
           <table>
-            <thead><tr><th>Tài khoản</th><th>Tier</th><th className="num">Key</th><th className="num">Hôm nay</th><th className="num">Chi phí tổng</th><th>Trạng thái</th><th>Cập nhật lúc</th></tr></thead>
+            <thead><tr><th>Tài khoản</th>{isAdmin && <th>Người thêm</th>}<th>Tier</th><th className="num">Key</th><th className="num">Hôm nay</th><th className="num">Chi phí tổng</th><th>Trạng thái</th><th>Cập nhật lúc</th></tr></thead>
             <tbody>
               {accounts.map((a) => (
                 <tr key={a.id} className="link">
@@ -65,6 +68,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
                       <div className="muted small">{a.auth_type === "user" ? a.account_email : `Service principal · ${a.client_id.slice(0, 8)}…`}</div>
                     </Link>
                   </td>
+                  {isAdmin && <td className="small">{a.owner_id != null && userById?.get(a.owner_id) ? userById.get(a.owner_id) : <span className="muted">—</span>}</td>}
                   <td>{a.status === "error"
                     ? <span className="pill" title={a.last_error || "Tài khoản lỗi"} style={{ fontSize: 14, fontWeight: 700, padding: "3px 12px", whiteSpace: "nowrap", background: "rgba(220,38,38,.12)", color: "var(--err)" }}>{a.tier ? `${a.tier.replace(/^T/, "Tier ")} ⚠` : "Lỗi ⚠"}</span>
                     : a.tier ? <span className="pill gpt" style={{ fontSize: 14, fontWeight: 700, padding: "3px 12px", whiteSpace: "nowrap" }}>{a.tier.replace(/^T/, "Tier ")}</span> : <span className="muted">—</span>}</td>

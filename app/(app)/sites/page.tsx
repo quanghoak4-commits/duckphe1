@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import { scopeOf } from "@/lib/owner";
 import { siteSummaries } from "@/lib/sites";
 import { cnyPerUsd } from "@/lib/costs";
@@ -9,7 +9,7 @@ import { RateNote } from "@/components/CostCells";
 import { SitePrice } from "@/components/SitePrice";
 
 export default async function SitesPage({ searchParams }: { searchParams: Promise<{ p?: string }> }) {
-  const user = await requireUser();
+  const user = await requireAdmin();
   const filter = parseFilter((await searchParams).p);
   const tag = filter === "all" ? "" : ` ${filterLabel(filter)}`;
   const sites = siteSummaries(scopeOf(user)).filter((s) => filter === "all" || s.keys.some((k) => k.provider === filter));

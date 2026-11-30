@@ -208,21 +208,20 @@ function saveLogin(tok: Record<string, any>, clientId: string, secret: string, p
   const email: string = claims.preferred_username || claims.upn || claims.email || "Tài khoản Microsoft";
   const tenantId: string = claims.tid || decodeJwt(tok.access_token).tid || "organizations";
   const db = getDb();
-  // Đăng nhập lại cùng tài khoản thì cập nhật kết nối cũ.
-  const existing = db.prepare("SELECT id FROM connections WHERE auth_type = 'user' AND account_email = ? AND tenant_id = ?").get(email, tenantId) as { id: number } | undefined;
-  let connectionId: number;
-  if (existing) {
-    db.prepare(
-      "UPDATE connections SET client_id = ?, client_secret_enc = ?, refresh_token_enc = ?, proxy_enc = COALESCE(?, proxy_enc), owner_id = COALESCE(owner_id, ?), status = 'ok', last_error = NULL, last_checked_at = datetime('now') WHERE id = ?",
-    ).run(clientId, encrypt(secret), encrypt(tok.refresh_token), proxy ? encrypt(proxy) : null, ownerId, existing.id);
-    connectionId = existing.id;
-  } else {
-    connectionId = Number(
-      db.prepare(
-        "INSERT INTO connections (name, tenant_id, client_id, client_secret_enc, auth_type, refresh_token_enc, account_email, proxy_enc, owner_id, status, last_checked_at) VALUES (?, ?, ?, ?, 'user', ?, ?, ?, ?, 'ok', datetime('now'))",
-      ).run(email, tenantId, clientId, encrypt(secret), encrypt(tok.refresh_token), email, proxy ? encrypt(proxy) : null, ownerId).lastInsertRowid,
-    );
+  // Bộ lọc trùng tuyệt đối: 1 tài khoản Azure (theo email) chỉ vào hệ thống ĐÚNG 1 LẦN.
+  // Dù là người khác hay chính chủ cũng không thêm/đăng nhập lại được khi email đã tồn tại.
+  // (Việc làm mới token tự động vẫn chạy qua refresh token, không đi qua đây.)
+  const sameEmail = db
+    .prepare("SELECT id FROM connections WHERE auth_type = 'user' AND lower(account_email) = lower(?)")
+    .get(email) as { id: number } | undefined;
+  if (sameEmail) {
+    throw new AzureError(`Tài khoản Azure ${email} đã có trong hệ thống. Mỗi tài khoản Azure chỉ được thêm 1 lần. Nếu cần đăng nhập lại (ví dụ đổi mật khẩu), hãy xoá kết nối cũ rồi thêm lại.`);
   }
+  const connectionId = Number(
+    db.prepare(
+      "INSERT INTO connections (name, tenant_id, client_id, client_secret_enc, auth_type, refresh_token_enc, account_email, proxy_enc, owner_id, status, last_checked_at) VALUES (?, ?, ?, ?, 'user', ?, ?, ?, ?, 'ok', datetime('now'))",
+    ).run(email, tenantId, clientId, encrypt(secret), encrypt(tok.refresh_token), email, proxy ? encrypt(proxy) : null, ownerId).lastInsertRowid,
+  );
   tokenCache.delete(connectionId);
   const proxyNow = connectionProxy(connectionId);
   tokenCache.set(connectionId, { token: tok.access_token, exp: Date.now() + (tok.expires_in || 3600) * 1000 });

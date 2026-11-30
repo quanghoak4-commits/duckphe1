@@ -1,8 +1,8 @@
-import { requireUser } from "@/lib/auth";
+import { requireAdmin } from "@/lib/auth";
 import AddKeysForm from "./AddKeysForm";
 
 export default async function NewKeysPage() {
-  await requireUser();
+  await requireAdmin();
   return (
     <>
       <div className="page-head">

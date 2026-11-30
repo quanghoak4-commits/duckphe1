@@ -13,8 +13,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <aside className="side">
         <Link href="/" className="brand">Key Manager</Link>
         <NavLink href="/">Tổng quan</NavLink>
-        <NavLink href="/sites">Website</NavLink>
-        <NavLink href="/keys/new">Thêm key</NavLink>
+        {/* Acc con (Thành viên) chỉ thấy Tổng quan + Tài khoản Azure; ẩn Website và Thêm key. */}
+        {isAdmin && <NavLink href="/sites">Website</NavLink>}
+        {isAdmin && <NavLink href="/keys/new">Thêm key</NavLink>}
         <NavLink href="/accounts">Tài khoản Azure</NavLink>
         {isAdmin && <NavLink href="/settings">Cài đặt</NavLink>}
         {isAdmin && <NavLink href="/users">Người dùng</NavLink>}
