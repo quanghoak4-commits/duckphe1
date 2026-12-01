@@ -108,7 +108,7 @@ export async function createWebApp(connectionId: number, redirectUri: string): P
 }
 
 /** Bước 1 của cách chuyển hướng: tạo URL đăng nhập Microsoft. */
-export function startWebLogin(redirectUri: string, proxy: string | null, ownerId: number, reloginId?: number): string {
+export function startWebLogin(redirectUri: string, proxy: string | null, ownerId: number, reloginId?: number, claimsChallenge?: string): string {
   const app = getWebApp();
   if (!app) throw new AzureError("Chưa có app đăng nhập.");
   const state = crypto.randomBytes(16).toString("hex");
@@ -128,9 +128,13 @@ export function startWebLogin(redirectUri: string, proxy: string | null, ownerId
     prompt: reloginId ? "login" : "select_account",
   });
   // Ép Microsoft bắt buộc xác minh 2 bước (MFA) cho lần đăng nhập lại này.
-  // Dùng claims yêu cầu acr = chính sách MFA; nếu tài khoản chưa cài 2FA, Microsoft sẽ bắt cài ngay.
   if (reloginId) {
-    q.set("claims", JSON.stringify({ id_token: { acr: { essential: true, values: ["urn:microsoft:policies:mfa"] } } }));
+    // Ưu tiên claims challenge Azure trả về lúc chặn (giống hệt nút "Sign in with MFA" của cổng Azure).
+    // Nếu không có thì dùng claims acr = chính sách MFA làm phương án dự phòng.
+    q.set(
+      "claims",
+      claimsChallenge || JSON.stringify({ access_token: { amr: { essential: true, values: ["mfa"] } } }),
+    );
   }
   return `${LOGIN}/organizations/oauth2/v2.0/authorize?${q}`;
 }

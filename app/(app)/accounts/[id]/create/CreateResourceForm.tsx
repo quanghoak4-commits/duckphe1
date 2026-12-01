@@ -18,7 +18,7 @@ export default function CreateResourceForm({ connectionId, subs, sub, rgs, regio
   return (
     <form action={action} className="card">
       {state.error && <div className="alert error">{state.error}</div>}
-      {state.mfa && <MfaRelogin connectionId={connectionId} />}
+      {state.mfa && <MfaRelogin connectionId={connectionId} claims={state.mfaClaims} />}
       <div className="fields-2">
         <div className="field">
           <label>Subscription</label>

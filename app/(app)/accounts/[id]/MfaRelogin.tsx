@@ -15,7 +15,7 @@ type S =
  * Cho đăng nhập lại đúng tài khoản của kết nối (nhập mã 2FA trên trang Microsoft),
  * token mới có dấu MFA → bấm tạo resource lại là chạy.
  */
-export default function MfaRelogin({ connectionId }: { connectionId: number }) {
+export default function MfaRelogin({ connectionId, claims }: { connectionId: number; claims?: string }) {
   const [s, setS] = useState<S>({ step: "idle" });
   const [copied, setCopied] = useState(false);
   const router = useRouter();
@@ -40,7 +40,7 @@ export default function MfaRelogin({ connectionId }: { connectionId: number }) {
     const win = window.open("", "_blank");
     setS({ step: "starting" });
     // Ưu tiên đăng nhập chuyển trang (ép hỏi mã 2FA). Nếu chưa bật app đăng nhập thì rơi về mã thiết bị.
-    const r = await startReloginAction(connectionId, false);
+    const r = await startReloginAction(connectionId, false, claims);
     if (!r.ok) { win?.close(); return setS({ step: "idle", error: r.error }); }
     if (r.mode === "code") {
       win?.close();

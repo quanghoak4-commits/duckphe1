@@ -11,7 +11,7 @@ export default function QuickCreate({ id }: { id: number }) {
     <div className="card" style={{ marginBottom: 20 }}>
       <div className="name" style={{ marginBottom: 8 }}>Tạo resource</div>
       {state.error && <div className="alert error">{state.error}</div>}
-      {state.mfa && <MfaRelogin connectionId={id} />}
+      {state.mfa && <MfaRelogin connectionId={id} claims={state.mfaClaims} />}
       <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
         <form action={action}>
           <input type="hidden" name="location" value="eastus2" />

@@ -394,19 +394,20 @@ export async function refreshAccountAction(id: number) {
 }
 
 // ───── Tạo resource / triển khai model trên Azure ─────
-export type ManageState = { error?: string; ok?: string; mfa?: boolean };
+export type ManageState = { error?: string; ok?: string; mfa?: boolean; mfaClaims?: string };
 
 /** Lỗi do Azure bắt buộc MFA khi quản lý resource (token hiện tại chưa qua xác minh 2 bước). */
 function isMfaError(msg: string) {
-  return /authenticated through MFA|MFAforAzure|multi-?factor|interaction_required|AADSTS50076|AADSTS50079|AADSTS53003/i.test(msg || "");
+  return /through MFA|MFAforAzure|multi-?factor|interaction_required|AADSTS50076|AADSTS50079|AADSTS53003/i.test(msg || "");
 }
 
-/** Bắt đầu đăng nhập lại (có 2FA) cho đúng tài khoản của kết nối, để lấy token có MFA. Chỉ dùng khi gặp lỗi MFA. */
-export async function startReloginAction(connectionId: number, forceCode = true): Promise<MsStart> {
+/** Bắt đầu đăng nhập lại (có 2FA) cho đúng tài khoản của kết nối, để lấy token có MFA. Chỉ dùng khi gặp lỗi MFA.
+ *  claimsChallenge: chuỗi claims mà Azure trả về lúc chặn (giống nút "Sign in with MFA" của cổng Azure). */
+export async function startReloginAction(connectionId: number, forceCode = true, claimsChallenge?: string): Promise<MsStart> {
   const user = await requireOwner("connections", connectionId);
   try {
     const proxy = connectionProxy(connectionId);
-    if (!forceCode && getWebApp()) return { ok: true, mode: "redirect", url: startWebLogin(await azureRedirectUri(), proxy, user.id, connectionId) };
+    if (!forceCode && getWebApp()) return { ok: true, mode: "redirect", url: startWebLogin(await azureRedirectUri(), proxy, user.id, connectionId, claimsChallenge) };
     return { ok: true, mode: "code", ...(await startDeviceLogin(proxy, user.id, connectionId)) };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
@@ -431,7 +432,7 @@ export async function createResourceAction(connectionId: number, _: ManageState,
     id = await createAiResource(token, input);
   } catch (e) {
     const msg = (e as Error).message;
-    return { error: msg, mfa: isMfaError(msg) };
+    return { error: msg, mfa: isMfaError(msg), mfaClaims: (e as { claims?: string }).claims };
   }
   audit(user.id, "azure.create_resource", id);
   redirect(`/accounts/${connectionId}/deploy?r=${encodeURIComponent(id)}&created=1`);
@@ -448,7 +449,7 @@ export async function quickCreateResourceAction(connectionId: number, _: ManageS
   } catch (e) {
     if (((e as { digest?: string }).digest ?? "").startsWith("NEXT_REDIRECT")) throw e;
     const msg = (e as Error).message;
-    return { error: msg, mfa: isMfaError(msg) };
+    return { error: msg, mfa: isMfaError(msg), mfaClaims: (e as { claims?: string }).claims };
   }
 }
 

@@ -11,8 +11,24 @@ import { netFetch, proxyForToken } from "./net";
 export const LOGIN_URL = process.env.AZURE_LOGIN_URL || "https://login.microsoftonline.com";
 
 export class AzureError extends Error {
-  constructor(message: string, public status?: number, public code?: string) {
+  constructor(message: string, public status?: number, public code?: string, public claims?: string) {
     super(message);
+  }
+}
+
+/**
+ * Azure trả về yêu cầu xác minh thêm (vd. bắt buộc MFA khi quản lý resource) qua header
+ * WWW-Authenticate kèm claims="<base64 JSON>". Đây chính là thứ nút "Sign in with MFA" của
+ * cổng Azure dùng. Giải mã về chuỗi JSON để truyền vào tham số claims lúc đăng nhập lại.
+ */
+export function parseClaimsChallenge(header: string | null): string | undefined {
+  if (!header) return undefined;
+  const m = /claims="([^"]+)"/i.exec(header);
+  if (!m) return undefined;
+  try {
+    return Buffer.from(m[1], "base64").toString("utf8");
+  } catch {
+    return m[1];
   }
 }
 
@@ -218,7 +234,10 @@ export async function arm<T>(token: string, pathOrUrl: string, init: RequestInit
       await new Promise((r) => setTimeout(r, Math.min(wait, 30) * 1000));
       continue;
     }
-    if (!res.ok) throw new AzureError(await readError(res), res.status);
+    if (!res.ok) {
+      const claims = parseClaimsChallenge(res.headers.get("www-authenticate"));
+      throw new AzureError(await readError(res), res.status, undefined, claims);
+    }
     return (await res.json()) as T;
   }
   throw new AzureError("Azure trả về 429 quá nhiều lần", 429);
