@@ -6,6 +6,7 @@ import { startReloginAction, pollMicrosoftLoginAction } from "@/app/actions";
 type S =
   | { step: "idle"; error?: string }
   | { step: "starting" }
+  | { step: "waiting" }
   | { step: "code"; id: string; userCode: string; uri: string; interval: number }
   | { step: "done" };
 
@@ -35,16 +36,37 @@ export default function MfaRelogin({ connectionId }: { connectionId: number }) {
   }, [s, router]);
 
   const start = async () => {
+    // Mở sẵn 1 tab trống NGAY trong cú click để tránh bị trình duyệt chặn popup.
+    const win = window.open("", "_blank");
     setS({ step: "starting" });
     // Ưu tiên đăng nhập chuyển trang (ép hỏi mã 2FA). Nếu chưa bật app đăng nhập thì rơi về mã thiết bị.
     const r = await startReloginAction(connectionId, false);
-    if (!r.ok) return setS({ step: "idle", error: r.error });
-    if (r.mode === "code") setS({ step: "code", id: r.id, userCode: r.userCode, uri: r.verificationUri, interval: r.interval });
-    else window.location.href = r.url;
+    if (!r.ok) { win?.close(); return setS({ step: "idle", error: r.error }); }
+    if (r.mode === "code") {
+      win?.close();
+      setS({ step: "code", id: r.id, userCode: r.userCode, uri: r.verificationUri, interval: r.interval });
+    } else {
+      // Mở trang đăng nhập Microsoft ở TAB MỚI, không cuốn trang web hiện tại đi.
+      if (win) win.location.href = r.url;
+      else window.open(r.url, "_blank");
+      setS({ step: "waiting" });
+    }
   };
 
   if (s.step === "done")
     return <div className="alert ok" style={{ marginTop: 10 }}>Đã xác minh 2FA xong. Bấm &quot;Tạo resource&quot; lại là chạy.</div>;
+
+  if (s.step === "waiting")
+    return (
+      <div className="ms-code" style={{ marginTop: 12 }}>
+        <div className="muted">Đã mở trang đăng nhập Microsoft ở <b>tab mới</b>. Đăng nhập lại đúng tài khoản này và nhập mã 2FA ở đó.</div>
+        <div className="row" style={{ marginTop: 10, gap: 10, flexWrap: "wrap" }}>
+          <button type="button" className="primary" onClick={() => { setS({ step: "done" }); router.refresh(); }}>Tôi đã xác minh xong</button>
+          <button type="button" className="ghost" onClick={() => setS({ step: "idle" })}>Mở lại trang đăng nhập</button>
+        </div>
+        <div className="faint small" style={{ marginTop: 8 }}>Xong ở tab kia thì quay lại đây bấm &quot;Tôi đã xác minh xong&quot;, rồi bấm Tạo resource.</div>
+      </div>
+    );
 
   if (s.step === "code")
     return (
