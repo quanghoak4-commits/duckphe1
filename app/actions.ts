@@ -14,7 +14,7 @@ import { createAiResource, deployModel, quickCreateResource, deployPreset, bumpD
 import { tokenForConnection } from "@/lib/azureAuth";
 import { setAiSetting } from "@/lib/botAi";
 import { checkToken, setBotToken, newLinkCode, unlinkChat, linkedChats, notifyAll, costText } from "@/lib/telegram";
-import { startDeviceLogin, pollDeviceLogin, type PollResult, getWebApp, startWebLogin, createWebApp, setConnectionProxy, passwordLogin } from "@/lib/azureAuth";
+import { startDeviceLogin, pollDeviceLogin, type PollResult, getWebApp, startWebLogin, createWebApp, setConnectionProxy, passwordLogin, connectionProxy } from "@/lib/azureAuth";
 import { normalizeProxy, testProxy, maskProxy } from "@/lib/net";
 import { headers } from "next/headers";
 import { requireOwner, scopeOf, canAccess } from "@/lib/owner";
@@ -394,7 +394,24 @@ export async function refreshAccountAction(id: number) {
 }
 
 // ───── Tạo resource / triển khai model trên Azure ─────
-export type ManageState = { error?: string; ok?: string };
+export type ManageState = { error?: string; ok?: string; mfa?: boolean };
+
+/** Lỗi do Azure bắt buộc MFA khi quản lý resource (token hiện tại chưa qua xác minh 2 bước). */
+function isMfaError(msg: string) {
+  return /authenticated through MFA|MFAforAzure|multi-?factor|interaction_required|AADSTS50076|AADSTS50079|AADSTS53003/i.test(msg || "");
+}
+
+/** Bắt đầu đăng nhập lại (có 2FA) cho đúng tài khoản của kết nối, để lấy token có MFA. Chỉ dùng khi gặp lỗi MFA. */
+export async function startReloginAction(connectionId: number, forceCode = true): Promise<MsStart> {
+  const user = await requireOwner("connections", connectionId);
+  try {
+    const proxy = connectionProxy(connectionId);
+    if (!forceCode && getWebApp()) return { ok: true, mode: "redirect", url: startWebLogin(await azureRedirectUri(), proxy, user.id, connectionId) };
+    return { ok: true, mode: "code", ...(await startDeviceLogin(proxy, user.id, connectionId)) };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
 
 export async function createResourceAction(connectionId: number, _: ManageState, form: FormData): Promise<ManageState> {
   const user = await requireOwner("connections", connectionId);
@@ -413,7 +430,8 @@ export async function createResourceAction(connectionId: number, _: ManageState,
     const token = await tokenForConnection(connectionId);
     id = await createAiResource(token, input);
   } catch (e) {
-    return { error: (e as Error).message };
+    const msg = (e as Error).message;
+    return { error: msg, mfa: isMfaError(msg) };
   }
   audit(user.id, "azure.create_resource", id);
   redirect(`/accounts/${connectionId}/deploy?r=${encodeURIComponent(id)}&created=1`);
@@ -429,7 +447,8 @@ export async function quickCreateResourceAction(connectionId: number, _: ManageS
     redirect(`/accounts/${connectionId}/deploy?r=${encodeURIComponent(id)}&created=1`);
   } catch (e) {
     if (((e as { digest?: string }).digest ?? "").startsWith("NEXT_REDIRECT")) throw e;
-    return { error: (e as Error).message };
+    const msg = (e as Error).message;
+    return { error: msg, mfa: isMfaError(msg) };
   }
 }
 

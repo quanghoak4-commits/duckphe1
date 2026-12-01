@@ -21,8 +21,8 @@ const LOGIN = LOGIN_URL;
 const ARM_SCOPE = "https://management.azure.com/user_impersonation offline_access openid profile";
 const GRAPH = process.env.AZURE_GRAPH_URL || "https://graph.microsoft.com";
 
-type Pending = { deviceCode: string; interval: number; expiresAt: number; proxy: string | null; ownerId: number };
-type PendingWeb = { verifier: string; expiresAt: number; proxy: string | null; redirectUri: string; ownerId: number };
+type Pending = { deviceCode: string; interval: number; expiresAt: number; proxy: string | null; ownerId: number; reloginId?: number };
+type PendingWeb = { verifier: string; expiresAt: number; proxy: string | null; redirectUri: string; ownerId: number; reloginId?: number };
 const g = globalThis as unknown as { __akmPending?: Map<string, Pending>; __akmPendingWeb?: Map<string, PendingWeb> };
 const pending = (g.__akmPending ??= new Map());
 const pendingWeb = (g.__akmPendingWeb ??= new Map());
@@ -108,13 +108,13 @@ export async function createWebApp(connectionId: number, redirectUri: string): P
 }
 
 /** Bước 1 của cách chuyển hướng: tạo URL đăng nhập Microsoft. */
-export function startWebLogin(redirectUri: string, proxy: string | null, ownerId: number): string {
+export function startWebLogin(redirectUri: string, proxy: string | null, ownerId: number, reloginId?: number): string {
   const app = getWebApp();
   if (!app) throw new AzureError("Chưa có app đăng nhập.");
   const state = crypto.randomBytes(16).toString("hex");
   const verifier = crypto.randomBytes(32).toString("base64url");
   const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
-  pendingWeb.set(state, { verifier, expiresAt: Date.now() + 15 * 60_000, proxy, redirectUri, ownerId });
+  pendingWeb.set(state, { verifier, expiresAt: Date.now() + 15 * 60_000, proxy, redirectUri, ownerId, reloginId });
   const q = new URLSearchParams({
     client_id: app.clientId,
     response_type: "code",
@@ -142,6 +142,7 @@ export async function finishWebLogin(state: string, code: string, userId: number
     p.proxy,
   );
   if (!r.ok) throw new AzureError(r.json.error_description?.split("\n")[0] || r.json.error || "Đăng nhập thất bại", r.status);
+  if (p.reloginId) return updateLogin(r.json, app.clientId, app.secret, p.proxy, p.reloginId);
   return saveLogin(r.json, app.clientId, app.secret, p.proxy, p.ownerId);
 }
 
@@ -170,11 +171,11 @@ export async function passwordLogin(email: string, password: string, proxy: stri
 }
 
 // ───── Cách mã thiết bị ─────
-export async function startDeviceLogin(proxy: string | null, ownerId: number) {
+export async function startDeviceLogin(proxy: string | null, ownerId: number, reloginId?: number) {
   const r = await post(`${LOGIN}/organizations/oauth2/v2.0/devicecode`, { client_id: CLI_CLIENT_ID, scope: ARM_SCOPE }, proxy);
   if (!r.ok) throw new AzureError(r.json.error_description || "Không bắt đầu được đăng nhập Microsoft", r.status);
   const id = crypto.randomBytes(16).toString("hex");
-  pending.set(id, { deviceCode: r.json.device_code, interval: r.json.interval || 5, expiresAt: Date.now() + (r.json.expires_in || 900) * 1000, proxy, ownerId });
+  pending.set(id, { deviceCode: r.json.device_code, interval: r.json.interval || 5, expiresAt: Date.now() + (r.json.expires_in || 900) * 1000, proxy, ownerId, reloginId });
   return { id, userCode: r.json.user_code as string, verificationUri: r.json.verification_uri as string, interval: (r.json.interval || 5) as number };
 }
 
@@ -199,7 +200,10 @@ export async function pollDeviceLogin(id: string, userId: number): Promise<PollR
     return { state: "error", error: r.json.error_description || err || "Đăng nhập thất bại" };
   }
   pending.delete(id);
-  return { state: "done", ...saveLogin(r.json, CLI_CLIENT_ID, "", p.proxy, p.ownerId) };
+  const saved = p.reloginId
+    ? updateLogin(r.json, CLI_CLIENT_ID, "", p.proxy, p.reloginId)
+    : saveLogin(r.json, CLI_CLIENT_ID, "", p.proxy, p.ownerId);
+  return { state: "done", ...saved };
 }
 
 // ───── Lưu tài khoản ─────
@@ -227,6 +231,28 @@ function saveLogin(tok: Record<string, any>, clientId: string, secret: string, p
   tokenCache.set(connectionId, { token: tok.access_token, exp: Date.now() + (tok.expires_in || 3600) * 1000 });
   rememberTokenProxy(tok.access_token, proxyNow);
   return { email, connectionId };
+}
+
+// Đăng nhập lại cho 1 kết nối đã có (ví dụ để lấy token CÓ MFA khi Azure bắt buộc 2FA lúc quản lý resource).
+// Chỉ cập nhật refresh token của kết nối đó, KHÔNG tạo kết nối mới (nên không vướng bộ lọc trùng).
+function updateLogin(tok: Record<string, any>, clientId: string, secret: string, _proxy: string | null, connectionId: number) {
+  const claims = decodeJwt(tok.id_token || tok.access_token);
+  const email: string = claims.preferred_username || claims.upn || claims.email || "";
+  const tenantId: string = claims.tid || decodeJwt(tok.access_token).tid || "organizations";
+  const db = getDb();
+  const row = db.prepare("SELECT account_email FROM connections WHERE id = ?").get(connectionId) as { account_email: string } | undefined;
+  if (!row) throw new AzureError("Không tìm thấy kết nối để đăng nhập lại.");
+  if (email && row.account_email && email.toLowerCase() !== row.account_email.toLowerCase()) {
+    throw new AzureError(`Bạn đăng nhập bằng ${email} nhưng kết nối này là ${row.account_email}. Hãy đăng nhập đúng tài khoản của resource.`);
+  }
+  db.prepare(
+    "UPDATE connections SET tenant_id = ?, client_id = ?, client_secret_enc = ?, refresh_token_enc = ?, status = 'ok', last_checked_at = datetime('now') WHERE id = ?",
+  ).run(tenantId, clientId, encrypt(secret), encrypt(tok.refresh_token), connectionId);
+  tokenCache.delete(connectionId);
+  const proxyNow = connectionProxy(connectionId);
+  tokenCache.set(connectionId, { token: tok.access_token, exp: Date.now() + (tok.expires_in || 3600) * 1000 });
+  rememberTokenProxy(tok.access_token, proxyNow);
+  return { email: row.account_email, connectionId };
 }
 
 type ConnRow = { tenant_id: string; client_id: string; client_secret_enc: string; auth_type: string; refresh_token_enc: string | null; proxy_enc: string | null };

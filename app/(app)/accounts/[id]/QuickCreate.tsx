@@ -2,6 +2,7 @@
 import { useActionState } from "react";
 import { quickCreateResourceAction, type ManageState } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
+import MfaRelogin from "./MfaRelogin";
 
 /** Hai nút tạo resource theo region. Tên resource tự random, tạo xong sang bước triển khai model. */
 export default function QuickCreate({ id }: { id: number }) {
@@ -10,6 +11,7 @@ export default function QuickCreate({ id }: { id: number }) {
     <div className="card" style={{ marginBottom: 20 }}>
       <div className="name" style={{ marginBottom: 8 }}>Tạo resource</div>
       {state.error && <div className="alert error">{state.error}</div>}
+      {state.mfa && <MfaRelogin connectionId={id} />}
       <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
         <form action={action}>
           <input type="hidden" name="location" value="eastus2" />

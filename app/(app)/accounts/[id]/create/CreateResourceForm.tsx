@@ -3,6 +3,7 @@ import { useActionState, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createResourceAction, type ManageState } from "@/app/actions";
 import { SubmitButton } from "@/components/SubmitButton";
+import MfaRelogin from "../MfaRelogin";
 
 export default function CreateResourceForm({ connectionId, subs, sub, rgs, regions }: {
   connectionId: number;
@@ -17,6 +18,7 @@ export default function CreateResourceForm({ connectionId, subs, sub, rgs, regio
   return (
     <form action={action} className="card">
       {state.error && <div className="alert error">{state.error}</div>}
+      {state.mfa && <MfaRelogin connectionId={connectionId} />}
       <div className="fields-2">
         <div className="field">
           <label>Subscription</label>
