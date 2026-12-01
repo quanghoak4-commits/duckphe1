@@ -38,8 +38,8 @@ export default function DeployForm({ connectionId, accountId, models }: { connec
             </div>
             <div className="field">
               <label>Capacity (× 1.000 TPM)</label>
-              <input name="capacity" type="number" min={1} max={sku?.maxCapacity} key={`${model.name}-${sku?.name}`} defaultValue={sku?.maxCapacity} />
-              <div className="faint small" style={{ marginTop: 4 }}>Tối đa {sku?.maxCapacity}</div>
+              <input name="capacity" type="number" min={1} key={`${model.name}-${sku?.name}`} defaultValue={sku?.maxCapacity} />
+              <div className="faint small" style={{ marginTop: 4 }}>Gợi ý {sku?.maxCapacity} (× 1.000 TPM). Có thể nhập cao hơn nếu tài khoản còn quota — Azure sẽ tự chặn nếu vượt.</div>
             </div>
           </div>
           <SubmitButton pendingText="Đang triển khai trên Azure...">Triển khai</SubmitButton>
