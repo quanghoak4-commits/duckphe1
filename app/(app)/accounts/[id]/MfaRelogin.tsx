@@ -36,7 +36,8 @@ export default function MfaRelogin({ connectionId }: { connectionId: number }) {
 
   const start = async () => {
     setS({ step: "starting" });
-    const r = await startReloginAction(connectionId, true);
+    // Ưu tiên đăng nhập chuyển trang (ép hỏi mã 2FA). Nếu chưa bật app đăng nhập thì rơi về mã thiết bị.
+    const r = await startReloginAction(connectionId, false);
     if (!r.ok) return setS({ step: "idle", error: r.error });
     if (r.mode === "code") setS({ step: "code", id: r.id, userCode: r.userCode, uri: r.verificationUri, interval: r.interval });
     else window.location.href = r.url;

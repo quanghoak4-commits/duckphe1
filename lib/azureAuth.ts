@@ -124,7 +124,8 @@ export function startWebLogin(redirectUri: string, proxy: string | null, ownerId
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",
-    prompt: "select_account",
+    // Khi đăng nhập lại để lấy token CÓ MFA: ép xác thực lại từ đầu để Microsoft bắt buộc hỏi mã 2FA.
+    prompt: reloginId ? "login" : "select_account",
   });
   return `${LOGIN}/organizations/oauth2/v2.0/authorize?${q}`;
 }
