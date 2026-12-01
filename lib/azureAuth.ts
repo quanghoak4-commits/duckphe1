@@ -127,6 +127,11 @@ export function startWebLogin(redirectUri: string, proxy: string | null, ownerId
     // Khi đăng nhập lại để lấy token CÓ MFA: ép xác thực lại từ đầu để Microsoft bắt buộc hỏi mã 2FA.
     prompt: reloginId ? "login" : "select_account",
   });
+  // Ép Microsoft bắt buộc xác minh 2 bước (MFA) cho lần đăng nhập lại này.
+  // Dùng claims yêu cầu acr = chính sách MFA; nếu tài khoản chưa cài 2FA, Microsoft sẽ bắt cài ngay.
+  if (reloginId) {
+    q.set("claims", JSON.stringify({ id_token: { acr: { essential: true, values: ["urn:microsoft:policies:mfa"] } } }));
+  }
   return `${LOGIN}/organizations/oauth2/v2.0/authorize?${q}`;
 }
 
